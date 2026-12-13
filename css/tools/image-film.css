@@ -1,0 +1,32 @@
+/* ---------- 图片处理 → 胶卷相机质感（沿用 image-crop.css 的 crop-* 和 image-adjust.css 的 adj-* 样式） ---------- */
+.film-change { margin-left: auto; }
+.film-presets button { width: 88px; }
+.film-panel select, .film-panel input[type=date] {
+  font: inherit; font-size: 13px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  min-width: 0;
+}
+.film-row { display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 0; }
+.film-row .adj-name { flex: 0 0 70px; }
+.film-row select, .film-row input[type=date] { flex: 1; }
+.film-check { cursor: pointer; }
+.film-check input { accent-color: var(--primary); margin: 0; }
+.film-small { padding: 3px 8px; font-size: 12px; white-space: nowrap; }
+.film-frames { display: flex; gap: 6px; flex-wrap: wrap; }
+.film-frames button {
+  flex: 1;
+  padding: 4px 2px;
+  white-space: nowrap;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+}
+.film-frames button:hover { border-color: var(--primary); }
+.film-frames button.active { background: var(--primary); border-color: var(--primary); color: #fff; }
