@@ -1,0 +1,55 @@
+/* ---------- 图片处理 → 图片加边框（布局沿用 image-crop.css 的 crop-* 样式，前缀 bdr-） ---------- */
+.bdr-panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.bdr-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.bdr-key { font-size: 14px; font-weight: 600; min-width: 2.5em; }
+
+.bdr-sides { display: flex; gap: 6px; }
+.bdr-chip { cursor: pointer; }
+.bdr-chip input { position: absolute; opacity: 0; pointer-events: none; }
+.bdr-chip span {
+  display: inline-block;
+  min-width: 40px; text-align: center;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 14px;
+  background: var(--panel);
+}
+.bdr-chip input:checked + span { background: var(--primary); border-color: var(--primary); color: #fff; }
+.bdr-chip input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+.bdr-width { display: flex; align-items: center; gap: 8px; }
+.bdr-width input[type=range] { width: 200px; max-width: 45vw; }
+.bdr-tool input[type=number], .bdr-tool select, .bdr-hex {
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+  background: var(--panel);
+  color: var(--text);
+}
+.bdr-tool input[type=number] { width: 72px; }
+.bdr-check { display: flex; align-items: center; gap: 4px; font-size: 14px; cursor: pointer; }
+.bdr-each { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 13px; color: var(--muted); }
+.bdr-each label { display: flex; align-items: center; gap: 4px; }
+
+.bdr-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.bdr-sw {
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(0,0,0,.25);
+  cursor: pointer;
+  padding: 0;
+}
+.bdr-sw.active { outline: 2px solid var(--primary); outline-offset: 2px; }
+.bdr-sw-clear { background: repeating-conic-gradient(#d1d5db 0 25%, #fff 0 50%) 0 0 / 10px 10px !important; }
+.bdr-picker { display: flex; align-items: center; gap: 4px; font-size: 14px; cursor: pointer; }
+.bdr-picker input { width: 34px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: none; cursor: pointer; }
+.bdr-hex { width: 80px; font-family: ui-monospace, monospace; }
+.bdr-warn { color: #b45309; }
