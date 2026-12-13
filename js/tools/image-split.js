@@ -1,6 +1,7 @@
 /**
  * 图片处理 → 图片切割
- * 按「行 × 列」把图片均匀切成若干小图（例如 2×3、1×20），可单张下载或打包 ZIP 下载。
+ * 按「行 × 列」把图片切成若干小图（例如 2×3、1×20）：均匀切割，或「自由切割」拖动每条切割线。
+ * 点击任一块可放大预览，可单张下载或打包 ZIP 下载。
  * 纯浏览器端处理，图片不会上传到任何服务器。ZIP 用本站 vendor/jszip/jszip.min.js。
  */
 (function () {
@@ -57,6 +58,10 @@
               <label><input type="number" min="1" max="${MAX_N}" value="2" id="splitCols"> 列</label>
             </div>
             <button type="button" class="crop-btn" id="splitSwap" title="行数和列数互换">⇄ 互换</button>
+            <div class="split-mode" id="splitMode" role="group" aria-label="切割方式">
+              <button type="button" data-mode="even" class="active">均匀切割</button>
+              <button type="button" data-mode="free">自由切割</button>
+            </div>
             <button type="button" class="crop-btn" id="splitChange">换一张图片</button>
           </div>
 
@@ -80,7 +85,10 @@
                   <svg class="split-lines" id="splitLines" preserveAspectRatio="none"></svg>
                 </div>
               </div>
-              <div class="crop-hint">红色虚线就是切割位置。</div>
+              <div class="crop-hint" id="splitLineTip">红色虚线就是切割位置。想自己决定位置，请选上面的「自由切割」。</div>
+              <div class="crop-actions split-free-actions" id="splitFreeActions" hidden>
+                <button type="button" class="crop-btn" id="splitReset">恢复均匀分布</button>
+              </div>
             </section>
 
             <section class="crop-pane">
@@ -135,6 +143,9 @@
     let fileName = 'image', objectUrl = null;
     let small = null; // 缩小后的预览图（canvas）
     let shown = '';   // 当前已画好的「图片 + 行 + 列」，没变就不重画
+    let xs = [], ys = []; // 当前切割线位置（原图像素，含两端 0 和 W/H）
+    let lastKey = '';     // 上一次画的「图片|行|列」
+    let mode = 'even';    // even = 均匀切割；free = 自由切割（可拖动切割线）
 
     // ---------- 载入图片 ----------
     function loadFile(file) {
@@ -212,15 +223,35 @@
       container.querySelectorAll('#splitPresets button').forEach(b =>
         b.classList.toggle('active', +b.dataset.r === rows && +b.dataset.c === cols));
 
-      const xs = cuts(W, cols), ys = cuts(H, rows);
+      // 自由模式下只重排数量变了的那个方向，另一个方向已拖好的位置保留
+      const sameImg = shown.startsWith(objectUrl + '|') && lastKey.startsWith(objectUrl + '|');
+      if (mode === 'even' || !sameImg || xs.length !== cols + 1) xs = cuts(W, cols);
+      if (mode === 'even' || !sameImg || ys.length !== rows + 1) ys = cuts(H, rows);
+      lastKey = key;
+      redraw();
+    }
 
-      // 原图上的切割线（SVG 坐标 = 原图像素）
+    // 原图上的切割线（SVG 坐标 = 原图像素）。自由模式下每条线多一条透明粗线，方便拖动
+    function drawLines() {
       lines.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      const free = mode === 'free';
       let svg = '';
-      for (let i = 1; i < cols; i++) svg += `<line x1="${xs[i]}" y1="0" x2="${xs[i]}" y2="${H}"/>`;
-      for (let i = 1; i < rows; i++) svg += `<line x1="0" y1="${ys[i]}" x2="${W}" y2="${ys[i]}"/>`;
+      const add = (dir, i, x1, y1, x2, y2) => {
+        svg += `<line class="${dragging && dragging.dir === dir && dragging.i === i ? 'drag' : ''}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+        if (free) svg += `<line class="split-hit ${dir}" data-dir="${dir}" data-i="${i}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+      };
+      for (let i = 1; i < cols; i++) add('v', i, xs[i], 0, xs[i], H);
+      for (let i = 1; i < rows; i++) add('h', i, 0, ys[i], W, ys[i]);
       lines.innerHTML = svg;
+      lines.classList.toggle('free', free);
+    }
 
+    function redraw() {
+      drawLines();
+      drawGrid();
+    }
+
+    function drawGrid() {
       // 每块尺寸说明
       const pw = [...new Set(xs.slice(1).map((x, i) => x - xs[i]))];
       const ph = [...new Set(ys.slice(1).map((y, i) => y - ys[i]))];
@@ -264,7 +295,53 @@
         }
       }
       statusEl.textContent = '';
+      if (!viewer.hidden && viewIdx >= 0) showPiece(viewIdx);
     }
+
+    // ---------- 自由切割：拖动切割线 ----------
+    let dragging = null; // {dir:'v'|'h', i}
+    let rafId = 0;
+    function setMode(m) {
+      mode = m;
+      container.querySelectorAll('#splitMode button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
+      $('splitFreeActions').hidden = m !== 'free';
+      $('splitLineTip').textContent = m === 'free'
+        ? '用鼠标（或手指）按住红色虚线拖动，就能调整切割位置。行数、列数决定有几条线。'
+        : '红色虚线就是切割位置。想自己决定位置，请选上面的「自由切割」。';
+      if (m === 'even') { xs = cuts(W, cols); ys = cuts(H, rows); }
+      if (W) redraw();
+    }
+    $('splitMode').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (b && b.dataset.mode !== mode) setMode(b.dataset.mode);
+    });
+    $('splitReset').addEventListener('click', () => { xs = cuts(W, cols); ys = cuts(H, rows); redraw(); });
+
+    function moveLine(e) {
+      const rect = img.getBoundingClientRect();
+      const { dir, i } = dragging;
+      if (dir === 'v') {
+        const v = Math.round((e.clientX - rect.left) / rect.width * W);
+        xs[i] = Math.min(xs[i + 1] - 1, Math.max(xs[i - 1] + 1, v));
+      } else {
+        const v = Math.round((e.clientY - rect.top) / rect.height * H);
+        ys[i] = Math.min(ys[i + 1] - 1, Math.max(ys[i - 1] + 1, v));
+      }
+      drawLines();
+      if (!rafId) rafId = requestAnimationFrame(() => { rafId = 0; drawGrid(); });
+    }
+    lines.addEventListener('pointerdown', e => {
+      const hit = e.target.closest('.split-hit');
+      if (!hit || mode !== 'free') return;
+      e.preventDefault();
+      dragging = { dir: hit.dataset.dir, i: +hit.dataset.i };
+      lines.setPointerCapture(e.pointerId);
+      moveLine(e);
+    });
+    lines.addEventListener('pointermove', e => { if (dragging) moveLine(e); });
+    const endDrag = () => { if (dragging) { dragging = null; drawLines(); drawGrid(); } };
+    lines.addEventListener('pointerup', endDrag);
+    lines.addEventListener('pointercancel', endDrag);
 
     // ---------- 导出 ----------
     const digits = () => String(rows * cols).length;
@@ -274,7 +351,6 @@
     };
 
     function pieceBlob(r, c, type) {
-      const xs = cuts(W, cols), ys = cuts(H, rows);
       const w = xs[c + 1] - xs[c], h = ys[r + 1] - ys[r];
       const canvas = document.createElement('canvas');
       canvas.width = w; canvas.height = h;
@@ -294,7 +370,6 @@
       const total = rows * cols;
       viewIdx = (i + total) % total;
       const r = Math.floor(viewIdx / cols), c = viewIdx % cols;
-      const xs = cuts(W, cols), ys = cuts(H, rows);
       const w = xs[c + 1] - xs[c], h = ys[r + 1] - ys[r];
       const s = Math.min(1, VIEW_MAX / Math.max(w, h));
       viewCanvas.width = Math.max(1, Math.round(w * s));
@@ -398,7 +473,7 @@
   MODULES.find(m => m.id === 'image').tools.push({
     id: 'split',
     name: '图片切割',
-    desc: '按行 × 列把图片均匀切成多张（如 2×3、1×20），可打包下载',
+    desc: '按行 × 列把图片切成多张（如 2×3、1×20），可均匀切或拖动切割线自由切，可打包下载',
     render
   });
 })();

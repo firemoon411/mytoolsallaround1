@@ -97,3 +97,25 @@
   .split-viewer-body { padding: 10px 44px; }
   .split-nav { width: 32px; height: 48px; font-size: 26px; }
 }
+
+/* 切割方式切换 + 自由切割拖动线 */
+.split-mode { display: inline-flex; border: 1px solid #d1d5db; border-radius: 8px; overflow: hidden; }
+.split-mode button {
+  padding: 6px 12px; border: none; background: #fff; cursor: pointer; font: inherit; color: inherit;
+}
+.split-mode button + button { border-left: 1px solid #d1d5db; }
+.split-mode button.active { background: var(--primary); color: #fff; }
+.split-lines .split-hit {
+  stroke: transparent;
+  stroke-width: 16px;
+  stroke-dasharray: none;
+  filter: none;
+  pointer-events: stroke;
+  touch-action: none;
+}
+.split-lines .split-hit.v { cursor: col-resize; }
+.split-lines .split-hit.h { cursor: row-resize; }
+.split-lines.free line:not(.split-hit) { stroke-width: 3px; }
+.split-lines line.drag { stroke: var(--primary); stroke-dasharray: none; }
+.split-lines.free .split-hit:hover { stroke: rgba(239, 68, 68, .25); }
+.split-free-actions { margin-top: 8px; }
