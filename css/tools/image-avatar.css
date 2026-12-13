@@ -1,0 +1,30 @@
+/* ---------- 图片处理 → 头像制作（布局沿用 image-crop.css 的 crop-* 样式，前缀 avt-） ---------- */
+.avt-zoom { width: 180px; max-width: 40vw; }
+.avt-zbtn { width: 34px; padding: 6px 0; text-align: center; }
+
+.avt-edit-body { padding: 10px; }
+.avt-stage {
+  width: 100%;
+  max-width: 480px;
+  aspect-ratio: 1 / 1;
+  line-height: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  box-shadow: 0 1px 4px rgba(0,0,0,.15);
+}
+.avt-stage.dragging { cursor: grabbing; }
+.avt-stage canvas { display: block; outline: none; }
+.avt-tool .avt-stage canvas { max-width: none; max-height: none; box-shadow: none; }
+
+.avt-preview-body { background: #f3f4f6; }
+.avt-previews { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: 18px 24px; }
+.avt-pv { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.avt-tool .avt-pv canvas { max-width: none; max-height: none; background: repeating-conic-gradient(#e5e7eb 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.avt-circle { border-radius: 50%; }
+.avt-square { border-radius: 2px; }
+
+.avt-opts { margin: 12px 0 0; }
+.avt-opt { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.avt-opt select { padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: var(--panel); }
