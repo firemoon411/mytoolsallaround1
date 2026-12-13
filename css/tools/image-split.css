@@ -9,8 +9,8 @@
 .split-lines { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .split-lines line {
   stroke: #ef4444;
-  stroke-width: 2px;
-  stroke-dasharray: 6 4;
+  stroke-width: calc(2px / var(--z, 1));
+  stroke-dasharray: calc(6px / var(--z, 1)) calc(4px / var(--z, 1));
   vector-effect: non-scaling-stroke;
   filter: drop-shadow(0 0 1px rgba(255,255,255,.9));
 }
@@ -107,7 +107,7 @@
 .split-mode button.active { background: var(--primary); color: #fff; }
 .split-lines .split-hit {
   stroke: transparent;
-  stroke-width: 16px;
+  stroke-width: calc(16px / var(--z, 1));
   stroke-dasharray: none;
   filter: none;
   pointer-events: stroke;
@@ -115,7 +115,17 @@
 }
 .split-lines .split-hit.v { cursor: col-resize; }
 .split-lines .split-hit.h { cursor: row-resize; }
-.split-lines.free line:not(.split-hit) { stroke-width: 3px; }
+.split-lines.free line:not(.split-hit) { stroke-width: calc(3px / var(--z, 1)); }
 .split-lines line.drag { stroke: var(--primary); stroke-dasharray: none; }
 .split-lines.free .split-hit:hover { stroke: rgba(239, 68, 68, .25); }
 .split-free-actions { margin-top: 8px; }
+
+/* 原图缩放 / 平移 */
+.split-zoombar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.split-zoombar .crop-btn { padding: 4px 10px; min-width: 34px; }
+.split-zoom-val { min-width: 48px; text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.split-pos { margin-left: auto; font-size: 13px; color: var(--primary); font-variant-numeric: tabular-nums; }
+.split-viewport { position: relative; overflow: hidden; touch-action: none; cursor: grab; user-select: none; }
+.split-viewport.panning { cursor: grabbing; }
+.split-viewport .split-stage { transform-origin: 0 0; --z: 1; }
+.split-viewport.zoomed .split-stage img { image-rendering: pixelated; }

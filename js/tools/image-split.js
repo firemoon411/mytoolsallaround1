@@ -79,12 +79,20 @@
                 <strong>原图</strong>
                 <span class="crop-pane-meta" id="splitOrigInfo"></span>
               </div>
-              <div class="crop-pane-body crop-checker">
-                <div class="split-stage">
+              <div class="split-zoombar">
+                <button type="button" class="crop-btn" id="splitZoomOut" title="缩小">−</button>
+                <span class="split-zoom-val" id="splitZoomVal">100%</span>
+                <button type="button" class="crop-btn" id="splitZoomIn" title="放大">＋</button>
+                <button type="button" class="crop-btn" id="splitZoomFit" title="恢复整张显示">适应窗口</button>
+                <span class="split-pos" id="splitPos"></span>
+              </div>
+              <div class="crop-pane-body crop-checker split-viewport" id="splitViewport">
+                <div class="split-stage" id="splitStage">
                   <img id="splitImg" alt="待切割图片" draggable="false">
                   <svg class="split-lines" id="splitLines" preserveAspectRatio="none"></svg>
                 </div>
               </div>
+              <div class="crop-hint">滚轮（或双指捏合）缩放原图，按住图片空白处拖动可以移动查看。</div>
               <div class="crop-hint" id="splitLineTip">红色虚线就是切割位置。想自己决定位置，请选上面的「自由切割」。</div>
               <div class="crop-actions split-free-actions" id="splitFreeActions" hidden>
                 <button type="button" class="crop-btn" id="splitReset">恢复均匀分布</button>
@@ -158,6 +166,7 @@
         drop.hidden = true; work.hidden = false;
         formatSel.value = FORMATS[file.type] ? file.type : 'image/png';
         $('splitOrigInfo').textContent = `${W} × ${H} 像素`;
+        resetView();
         const s = Math.min(1, PREVIEW_SIDE / Math.max(W, H));
         small = document.createElement('canvas');
         small.width = Math.max(1, Math.round(W * s));
@@ -327,19 +336,117 @@
         const v = Math.round((e.clientY - rect.top) / rect.height * H);
         ys[i] = Math.min(ys[i + 1] - 1, Math.max(ys[i - 1] + 1, v));
       }
+      showPos();
       drawLines();
       if (!rafId) rafId = requestAnimationFrame(() => { rafId = 0; drawGrid(); });
     }
     lines.addEventListener('pointerdown', e => {
       const hit = e.target.closest('.split-hit');
-      if (!hit || mode !== 'free') return;
+      if (!hit || mode !== 'free' || pointers.size) return;
       e.preventDefault();
+      e.stopPropagation();
       dragging = { dir: hit.dataset.dir, i: +hit.dataset.i };
       lines.setPointerCapture(e.pointerId);
       moveLine(e);
     });
     lines.addEventListener('pointermove', e => { if (dragging) moveLine(e); });
-    const endDrag = () => { if (dragging) { dragging = null; drawLines(); drawGrid(); } };
+    const endDrag = () => { if (dragging) { dragging = null; posEl.textContent = ''; drawLines(); drawGrid(); } };
+    const posEl = $('splitPos');
+    function showPos() {
+      const { dir, i } = dragging;
+      posEl.textContent = dir === 'v'
+        ? `第 ${i} 条竖线：距左边 ${xs[i]} 像素`
+        : `第 ${i} 条横线：距上边 ${ys[i]} 像素`;
+    }
+
+    // ---------- 原图缩放 / 平移 ----------
+    const viewport = $('splitViewport'), stage = $('splitStage');
+    const ZMIN = 1, ZMAX = 32;
+    let zoom = 1, tx = 0, ty = 0;
+    function applyView() {
+      // 平移限制：图片至少留 60px 在可视区内
+      const vr = viewport.getBoundingClientRect();
+      stage.style.transform = '';
+      const base = stage.getBoundingClientRect();
+      const w = base.width * zoom, h = base.height * zoom;
+      const m = 60;
+      const minX = vr.left - base.left - w + m, maxX = vr.right - base.left - m;
+      const minY = vr.top - base.top - h + m, maxY = vr.bottom - base.top - m;
+      tx = Math.min(maxX, Math.max(minX, tx));
+      ty = Math.min(maxY, Math.max(minY, ty));
+      stage.style.transform = `translate(${tx}px, ${ty}px) scale(${zoom})`;
+      stage.style.setProperty('--z', zoom); // 切割线粗细不随缩放变粗
+      $('splitZoomVal').textContent = Math.round(zoom * 100) + '%';
+      viewport.classList.toggle('zoomed', zoom >= 4);
+    }
+    function resetView() { zoom = 1; tx = 0; ty = 0; applyView(); }
+    // 以屏幕上某一点为中心缩放（该点下的图片内容保持不动）
+    function zoomAt(nz, cx, cy) {
+      nz = Math.min(ZMAX, Math.max(ZMIN, nz));
+      if (nz === zoom) return;
+      const r = stage.getBoundingClientRect();
+      tx += (cx - r.left) * (1 - nz / zoom);
+      ty += (cy - r.top) * (1 - nz / zoom);
+      zoom = nz;
+      if (zoom === 1) { tx = 0; ty = 0; }
+      applyView();
+    }
+    function zoomCenter(f) {
+      const vr = viewport.getBoundingClientRect();
+      zoomAt(zoom * f, vr.left + vr.width / 2, vr.top + vr.height / 2);
+    }
+    $('splitZoomIn').addEventListener('click', () => zoomCenter(1.5));
+    $('splitZoomOut').addEventListener('click', () => zoomCenter(1 / 1.5));
+    $('splitZoomFit').addEventListener('click', resetView);
+    viewport.addEventListener('wheel', e => {
+      e.preventDefault();
+      zoomAt(zoom * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX, e.clientY);
+    }, { passive: false });
+    viewport.addEventListener('dblclick', e => {
+      if (e.target.closest('.split-hit')) return;
+      if (zoom > 1) resetView(); else zoomAt(3, e.clientX, e.clientY);
+    });
+
+    // 平移（单指 / 鼠标）+ 双指捏合缩放
+    const pointers = new Map();
+    let pinch = null, panFrom = null;
+    viewport.addEventListener('pointerdown', e => {
+      if (dragging || e.button > 0) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      viewport.setPointerCapture(e.pointerId);
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: zoom };
+        panFrom = null;
+      } else if (pointers.size === 1) {
+        panFrom = { x: e.clientX, y: e.clientY, tx, ty };
+        viewport.classList.add('panning');
+      }
+    });
+    viewport.addEventListener('pointermove', e => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        zoomAt(pinch.z * d / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+      } else if (panFrom) {
+        tx = panFrom.tx + e.clientX - panFrom.x;
+        ty = panFrom.ty + e.clientY - panFrom.y;
+        applyView();
+      }
+    });
+    const endPointer = e => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (pointers.size === 0) { panFrom = null; viewport.classList.remove('panning'); }
+    };
+    viewport.addEventListener('pointerup', endPointer);
+    viewport.addEventListener('pointercancel', endPointer);
+    window.addEventListener('resize', function onResize() {
+      if (!container.isConnected) { window.removeEventListener('resize', onResize); return; }
+      if (W) applyView();
+    });
     lines.addEventListener('pointerup', endDrag);
     lines.addEventListener('pointercancel', endDrag);
 
