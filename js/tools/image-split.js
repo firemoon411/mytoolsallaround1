@@ -91,7 +91,7 @@
               <div class="crop-pane-body split-result-body">
                 <div class="split-grid" id="splitGrid"></div>
               </div>
-              <div class="crop-hint">点击任意一小块可以单独下载它。编号按从左到右、从上到下的顺序。</div>
+              <div class="crop-hint">点击任意一小块可以放大单独预览，并单独下载它。编号按从左到右、从上到下的顺序。</div>
               <div class="crop-actions">
                 <select id="splitFormat" aria-label="保存格式">
                   <option value="image/png">PNG（无损）</option>
@@ -102,6 +102,25 @@
               </div>
               <div class="crop-hint split-status" id="splitStatus"></div>
             </section>
+          </div>
+        </div>
+
+        <div class="split-viewer" id="splitViewer" hidden>
+          <div class="split-viewer-box" role="dialog" aria-modal="true" aria-label="单块预览">
+            <div class="split-viewer-head">
+              <strong id="splitViewTitle"></strong>
+              <span class="crop-pane-meta" id="splitViewMeta"></span>
+              <button type="button" class="split-viewer-close" id="splitViewClose" title="关闭（Esc）">✕</button>
+            </div>
+            <div class="split-viewer-body crop-checker">
+              <button type="button" class="split-nav prev" id="splitPrev" title="上一张（←）">‹</button>
+              <canvas id="splitViewCanvas"></canvas>
+              <button type="button" class="split-nav next" id="splitNext" title="下一张（→）">›</button>
+            </div>
+            <div class="split-viewer-foot">
+              <span class="crop-hint">键盘 ← → 切换，Esc 关闭</span>
+              <button type="button" class="crop-btn primary" id="splitViewDl">下载这一张</button>
+            </div>
           </div>
         </div>
       </div>`;
@@ -189,6 +208,7 @@
       const key = `${objectUrl}|${rows}|${cols}`;
       if (key === shown) return;
       shown = key;
+      if (!viewer.hidden) closeViewer();
       container.querySelectorAll('#splitPresets button').forEach(b =>
         b.classList.toggle('active', +b.dataset.r === rows && +b.dataset.c === cols));
 
@@ -226,7 +246,7 @@
           const cell = document.createElement('button');
           cell.type = 'button';
           cell.className = 'split-cell';
-          cell.title = `第 ${idx} 张（第 ${r + 1} 行第 ${c + 1} 列）· ${xs[c + 1] - xs[c]} × ${ys[r + 1] - ys[r]} 像素 · 点击下载`;
+          cell.title = `第 ${idx} 张（第 ${r + 1} 行第 ${c + 1} 列）· ${xs[c + 1] - xs[c]} × ${ys[r + 1] - ys[r]} 像素 · 点击预览`;
           cell.dataset.r = r; cell.dataset.c = c;
           const cv = document.createElement('canvas');
           cv.width = cw; cv.height = ch;
@@ -265,13 +285,83 @@
         b => b ? resolve(b) : reject(new Error('导出失败，请换一种格式试试')), type, 0.92));
     }
 
-    grid.addEventListener('click', async e => {
+    // ---------- 单块预览 ----------
+    const viewer = $('splitViewer'), viewCanvas = $('splitViewCanvas');
+    const VIEW_MAX = 2400; // 预览画布最长边，太大的块缩小显示（下载仍是原尺寸）
+    let viewIdx = -1;
+
+    function showPiece(i) {
+      const total = rows * cols;
+      viewIdx = (i + total) % total;
+      const r = Math.floor(viewIdx / cols), c = viewIdx % cols;
+      const xs = cuts(W, cols), ys = cuts(H, rows);
+      const w = xs[c + 1] - xs[c], h = ys[r + 1] - ys[r];
+      const s = Math.min(1, VIEW_MAX / Math.max(w, h));
+      viewCanvas.width = Math.max(1, Math.round(w * s));
+      viewCanvas.height = Math.max(1, Math.round(h * s));
+      const ctx = viewCanvas.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, xs[c], ys[r], w, h, 0, 0, viewCanvas.width, viewCanvas.height);
+      // 太小的块放大显示，方便看清（最长边至少 360px，超出窗口时由 CSS 再缩小）
+      const up = Math.max(1, 360 / Math.max(viewCanvas.width, viewCanvas.height));
+      viewCanvas.style.width = up > 1 ? Math.round(viewCanvas.width * up) + 'px' : '';
+      viewCanvas.style.imageRendering = up > 3 ? 'pixelated' : '';
+      $('splitViewTitle').textContent = `第 ${viewIdx + 1} / ${total} 张`;
+      $('splitViewMeta').textContent = `第 ${r + 1} 行第 ${c + 1} 列 · ${w} × ${h} 像素`;
+      const multi = total > 1;
+      $('splitPrev').hidden = !multi; $('splitNext').hidden = !multi;
+      container.querySelectorAll('.split-cell.current').forEach(el => el.classList.remove('current'));
+      const cell = grid.children[viewIdx];
+      if (cell) cell.classList.add('current');
+    }
+    function openViewer(i) {
+      viewer.hidden = false;
+      document.body.classList.add('split-noscroll');
+      showPiece(i);
+      $('splitViewClose').focus();
+    }
+    function closeViewer() {
+      viewer.hidden = true;
+      document.body.classList.remove('split-noscroll');
+      const cell = grid.children[viewIdx];
+      if (cell) { cell.classList.remove('current'); cell.focus(); }
+    }
+
+    grid.addEventListener('click', e => {
       const cell = e.target.closest('.split-cell');
-      if (!cell) return;
-      const type = formatSel.value, r = +cell.dataset.r, c = +cell.dataset.c;
+      if (cell) openViewer(+cell.dataset.r * cols + +cell.dataset.c);
+    });
+    $('splitPrev').addEventListener('click', () => showPiece(viewIdx - 1));
+    $('splitNext').addEventListener('click', () => showPiece(viewIdx + 1));
+    $('splitViewClose').addEventListener('click', closeViewer);
+    viewer.addEventListener('click', e => { if (e.target === viewer) closeViewer(); });
+    $('splitViewDl').addEventListener('click', async () => {
+      const type = formatSel.value, r = Math.floor(viewIdx / cols), c = viewIdx % cols;
       try {
         saveBlob(await pieceBlob(r, c, type), pieceName(r, c, FORMATS[type]));
       } catch (err) { alert(err.message); }
+    });
+    function onKey(e) {
+      if (!container.isConnected) {
+        document.removeEventListener('keydown', onKey);
+        document.body.classList.remove('split-noscroll');
+        return;
+      }
+      if (viewer.hidden) return;
+      if (e.key === 'Escape') closeViewer();
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); showPiece(viewIdx - 1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); showPiece(viewIdx + 1); }
+    }
+    document.addEventListener('keydown', onKey);
+
+    // 手机上左右滑动切换
+    let touchX = null;
+    viewer.addEventListener('touchstart', e => { touchX = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+    viewer.addEventListener('touchend', e => {
+      if (touchX === null) return;
+      const dx = e.changedTouches[0].clientX - touchX;
+      touchX = null;
+      if (Math.abs(dx) > 50) showPiece(viewIdx + (dx < 0 ? 1 : -1));
     });
 
     zipBtn.addEventListener('click', async () => {
