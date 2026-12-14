@@ -116,6 +116,8 @@
 .crop-tol { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
 .crop-tol input { width: 110px; }
 .crop-tol span { min-width: 2em; }
+.crop-margins input { width: 72px; }
+.crop-check { display: flex; align-items: center; gap: 4px; font-size: 14px; color: var(--muted); cursor: pointer; }
 .crop-auto-msg { font-size: 13px; color: var(--muted); }
 
 @media (max-width: 900px) {

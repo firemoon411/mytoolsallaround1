@@ -62,6 +62,18 @@
             <span class="crop-auto-msg" id="cropAutoMsg">自动去掉图片四周的纯色（白边、黑边等）或透明边</span>
           </div>
 
+          <div class="crop-toolbar">
+            <span class="crop-label">去边</span>
+            <div class="crop-fields crop-margins" id="cropMargins">
+              <label>上 <input type="number" min="0" step="1" data-side="top"> px</label>
+              <label>下 <input type="number" min="0" step="1" data-side="bottom"> px</label>
+              <label>左 <input type="number" min="0" step="1" data-side="left"> px</label>
+              <label>右 <input type="number" min="0" step="1" data-side="right"> px</label>
+            </div>
+            <label class="crop-check"><input type="checkbox" id="cropSame"> 四边相同</label>
+            <span class="crop-auto-msg">直接填写上下左右各去掉多少像素，和选框实时同步</span>
+          </div>
+
           <div class="crop-compare">
             <section class="crop-pane">
               <div class="crop-pane-head">
@@ -105,7 +117,9 @@
     const drop = $('cropDrop'), fileInput = $('cropFile'), work = $('cropWork');
     const stage = $('cropStage'), img = $('cropImg'), box = $('cropBox');
     const info = $('cropInfo'), preview = $('cropPreview'), formatSel = $('cropFormat');
-    const fields = container.querySelectorAll('.crop-fields input');
+    const fields = container.querySelectorAll('.crop-fields:not(.crop-margins) input');
+    const margins = container.querySelectorAll('#cropMargins input');
+    const sameBox = $('cropSame');
 
     let W = 0, H = 0;               // 原图尺寸
     let rect = null;                // 选区（原图像素）{x,y,w,h}
@@ -232,7 +246,7 @@
       setRatioFree();
       rect = r;
       update();
-      msg.textContent = `已去掉边框：上 ${r.y}、下 ${H - r.y - r.h}、左 ${r.x}、右 ${W - r.x - r.w} px。不满意可以调灵敏度或手动拖动微调`;
+      msg.textContent = `已去掉边框：上 ${r.y}、下 ${H - r.y - r.h}、左 ${r.x}、右 ${W - r.x - r.w} px。不满意可以调灵敏度，或在下面「去边」里逐边修改`;
     });
 
     // 按当前比例生成居中的最大选区（自由比例时为整张原图）
@@ -356,6 +370,57 @@
       update();
     }));
 
+    // ---------- 上下左右去边（像素） ----------
+    function currentMargins() {
+      const c = rounded();
+      return { top: c.y, left: c.x, bottom: H - c.y - c.h, right: W - c.x - c.w };
+    }
+
+    function applyMargins(m) {
+      // 至少保留 1 像素
+      m.top = clamp(m.top, 0, H - 1); m.bottom = clamp(m.bottom, 0, H - 1 - m.top);
+      m.left = clamp(m.left, 0, W - 1); m.right = clamp(m.right, 0, W - 1 - m.left);
+      if (ratio) setRatioFree(); // 逐边去除后比例不再固定
+      rect = { x: m.left, y: m.top, w: W - m.left - m.right, h: H - m.top - m.bottom };
+      update();
+    }
+
+    function onMarginInput(input, final) {
+      if (!W) return;
+      if (input.value === '' && !final) return; // 正在输入，先不处理
+      const v = Math.max(0, Math.round(+input.value || 0));
+      let m = currentMargins();
+      if (sameBox.checked) {
+        const lim = Math.min(Math.floor((W - 1) / 2), Math.floor((H - 1) / 2));
+        const u = Math.min(v, lim);
+        m = { top: u, bottom: u, left: u, right: u };
+      } else {
+        m[input.dataset.side] = v;
+        // 改哪边就优先保证哪边，另一侧必要时让出空间
+        const side = input.dataset.side;
+        if (side === 'top' || side === 'bottom') {
+          const other = side === 'top' ? 'bottom' : 'top';
+          m[side] = Math.min(v, H - 1);
+          m[other] = Math.min(m[other], H - 1 - m[side]);
+        } else {
+          const other = side === 'left' ? 'right' : 'left';
+          m[side] = Math.min(v, W - 1);
+          m[other] = Math.min(m[other], W - 1 - m[side]);
+        }
+      }
+      applyMargins(m);
+      if (final) margins.forEach(f => { f.value = currentMargins()[f.dataset.side]; });
+    }
+
+    margins.forEach(input => {
+      input.addEventListener('input', () => onMarginInput(input, false));
+      input.addEventListener('change', () => onMarginInput(input, true));
+    });
+
+    sameBox.addEventListener('change', () => {
+      if (sameBox.checked && W) onMarginInput(margins[0], true); // 以「上」的数值统一四边
+    });
+
     // ---------- 显示 ----------
     function rounded() {
       const x = Math.round(rect.x), y = Math.round(rect.y);
@@ -377,6 +442,8 @@
       $('cropOrigInfo').textContent = `${W} × ${H} px`;
       info.textContent = `${c.w} × ${c.h} px`;
       fields.forEach(f => { if (document.activeElement !== f) f.value = c[f.dataset.k]; });
+      const m = { top: c.y, left: c.x, bottom: H - c.y - c.h, right: W - c.x - c.w };
+      margins.forEach(f => { if (document.activeElement !== f) f.value = m[f.dataset.side]; });
       if (!previewQueued) {
         previewQueued = true;
         requestAnimationFrame(() => { previewQueued = false; drawPreview(); });
