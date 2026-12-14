@@ -63,3 +63,30 @@
 
 .collage-preview { overflow: auto; max-height: 70vh; }
 .collage-preview canvas { max-height: 65vh; }
+
+/* ---------- 自由拼图 ---------- */
+.collage-tool .collage-pattern input { width: 90px; }
+.collage-tool .collage-pattern input.bad { border-color: #dc2626; background: #fef2f2; }
+.collage-tool #colPatternSugg button { padding: 4px 9px; font-size: 13px; }
+.collage-stage { position: relative; flex: none; }
+.collage-stage canvas { width: 100%; height: 100%; max-height: none; }
+.collage-overlay { position: absolute; inset: 0; }
+.collage-overlay.active { cursor: grab; touch-action: none; }
+.collage-overlay.panning { cursor: grabbing; }
+.collage-divider { position: absolute; z-index: 2; }
+.collage-divider::after {
+  content: ''; position: absolute; border-radius: 3px;
+  background: var(--primary); opacity: .55;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.9);
+  transition: opacity .15s;
+}
+.collage-divider:hover::after, .collage-divider.dragging::after { opacity: 1; }
+.collage-divider.v { width: 16px; margin-left: -8px; cursor: col-resize; }
+.collage-divider.v::after { left: 6px; width: 4px; top: 0; bottom: 0; }
+.collage-divider.h { height: 16px; margin-top: -8px; cursor: row-resize; }
+.collage-divider.h::after { top: 6px; height: 4px; left: 0; right: 0; }
+.collage-tip {
+  position: absolute; z-index: 3; pointer-events: none;
+  padding: 3px 8px; border-radius: 6px;
+  background: rgba(17,24,39,.85); color: #fff; font-size: 12px; white-space: nowrap;
+}

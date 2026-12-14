@@ -1,6 +1,8 @@
 /**
  * 图片处理 → 图片拼接（拼图）
- * 上传多张图片，调整顺序，选择布局（横向拼接 / 纵向拼接 / 宫格），导出成一张图。
+ * 上传多张图片，调整顺序，选择布局（自由拼图 / 横向拼接 / 纵向拼接 / 宫格），导出成一张图。
+ * 自由拼图：先定整张图的比例和尺寸，再按「每行几张」分格，拖动格子之间的分隔线改每格大小，
+ * 在格子里拖动图片调整显示的部分，滚轮缩放。
  * 横向、纵向拼接保留每张图片的完整画面（只等比缩放，不裁剪）。
  * 纯浏览器端处理，图片不会上传到任何服务器。
  */
@@ -11,6 +13,27 @@
   const MAX_SIDE = 16000;      // 浏览器画布单边上限（留余量）
   const MAX_AREA = 120e6;      // 画布总像素上限（约 1.2 亿）
   const ASPECTS = [['auto', '按第一张'], ['1:1', '1:1'], ['4:3', '4:3'], ['3:4', '3:4'], ['16:9', '16:9'], ['9:16', '9:16']];
+  const CANVAS_RATIOS = ['1:1', '4:3', '3:4', '16:9', '9:16', '3:2', '2:3'];
+  const MIN_CELL = 0.04; // 拖动分隔线时每格最小占比
+
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const even = n => Array.from({ length: n }, () => 1 / n);
+
+  /** 默认分组：n 张图大致排成方阵，多出来的放在后面几行。例如 5 → [2,3] */
+  function defaultPattern(n) {
+    if (n <= 0) return [];
+    const per = Math.ceil(Math.sqrt(n));
+    const g = Math.ceil(n / per);
+    const base = Math.floor(n / g), extra = n % g;
+    return Array.from({ length: g }, (_, i) => base + (i >= g - extra ? 1 : 0));
+  }
+
+  /** 把「2,3」「2 3」「2+3」之类的文字解析成每组张数 */
+  function parsePattern(text) {
+    const nums = String(text).split(/[^0-9]+/).filter(Boolean).map(Number);
+    if (!nums.length || nums.some(x => x < 1 || x > 30) || nums.length > 30) return null;
+    return nums;
+  }
 
   function saveBlob(blob, name) {
     const a = document.createElement('a');
@@ -33,6 +56,7 @@
     const items = [];
     let W, H;
 
+    if (o.mode === 'free') return freeLayout(sizes, o);
     if (o.mode === 'h' || o.mode === 'v') {
       const horiz = o.mode === 'h';
       // 横向：统一高度；纵向：统一宽度
@@ -97,6 +121,70 @@
     return { W, H, items };
   }
 
+  /** 把源图放进格子：cover 时按 z（放大倍数）和 fx/fy（取景中心 0~1）决定取哪一块 */
+  function fitInCell(i, s, x, y, cw, ch, fit) {
+    if (fit === 'contain') {
+      const k = Math.min(cw / s.w, ch / s.h);
+      const dw = Math.max(1, Math.round(s.w * k)), dh = Math.max(1, Math.round(s.h * k));
+      return { i, sx: 0, sy: 0, sw: s.w, sh: s.h, dx: x + Math.round((cw - dw) / 2), dy: y + Math.round((ch - dh) / 2), dw, dh };
+    }
+    const k = Math.max(cw / s.w, ch / s.h) * (s.z || 1);
+    const sw = Math.min(s.w, cw / k), sh = Math.min(s.h, ch / k);
+    const fx = s.fx == null ? 0.5 : s.fx, fy = s.fy == null ? 0.5 : s.fy;
+    const sx = clamp(fx * s.w - sw / 2, 0, s.w - sw), sy = clamp(fy * s.h - sh / 2, 0, s.h - sh);
+    return { i, sx, sy, sw, sh, dx: x, dy: y, dw: cw, dh: ch, k };
+  }
+
+  /**
+   * 自由拼图布局。o.groups = [{ f: 占比, cells: [占比…] }]，o.dir = 'rows'（一行一行）或 'cols'（一列一列）。
+   * 另外返回 cells（每个格子的位置）和 dividers（分隔线，供拖动）。
+   */
+  function freeLayout(sizes, o) {
+    const W = o.W, H = o.H, gap = o.gap, pad = o.pad;
+    const rows = o.dir !== 'cols';
+    // main：组排列的方向（按行时是竖直方向）；cross：组内格子排列的方向
+    const mainLen = rows ? H : W, crossLen = rows ? W : H;
+    const G = o.groups.length;
+    const mainAvail = Math.max(G, mainLen - pad * 2 - gap * (G - 1));
+    const items = [], cells = [], dividers = [];
+    const spans = (fr, start, avail) => {
+      // 按累计占比取整，保证没有缝隙、总长不变
+      const out = []; let acc = 0, prev = 0;
+      fr.forEach((f, j) => {
+        acc += f;
+        const end = j === fr.length - 1 ? avail : Math.round(acc * avail);
+        out.push([start + prev + j * gap, Math.max(1, end - prev)]);
+        prev = end;
+      });
+      return out;
+    };
+    const gs = spans(o.groups.map(g => g.f), pad, mainAvail);
+    let idx = 0;
+    o.groups.forEach((g, gi) => {
+      const [m0, mLen] = gs[gi];
+      const C = g.cells.length;
+      const crossAvail = Math.max(C, crossLen - pad * 2 - gap * (C - 1));
+      const cs = spans(g.cells, pad, crossAvail);
+      cs.forEach(([c0, cLen], ci) => {
+        const x = rows ? c0 : m0, y = rows ? m0 : c0;
+        const w = rows ? cLen : mLen, h = rows ? mLen : cLen;
+        cells.push({ x, y, w, h, idx, g: gi, c: ci });
+        if (idx < sizes.length) items.push(fitInCell(idx, sizes[idx], x, y, w, h, o.fit));
+        idx++;
+        if (ci < C - 1) {
+          const p = c0 + cLen + gap / 2;
+          dividers.push({ kind: 'cell', g: gi, c: ci, horiz: !rows,
+            x: rows ? p : m0, y: rows ? m0 : p, len: mLen });
+        }
+      });
+      if (gi < G - 1) {
+        const p = m0 + mLen + gap / 2;
+        dividers.push({ kind: 'group', g: gi, horiz: rows, x: rows ? 0 : p, y: rows ? p : 0, len: rows ? W : H });
+      }
+    });
+    return { W, H, items, cells, dividers, spare: Math.max(0, sizes.length - idx), empty: Math.max(0, idx - sizes.length) };
+  }
+
   function render(container) {
     container.innerHTML = `
       <div class="crop-tool collage-tool">
@@ -111,10 +199,40 @@
           <div class="crop-toolbar">
             <span class="crop-label">布局</span>
             <div class="crop-ratios" id="colModes">
+              <button type="button" data-mode="free">🧩 自由拼图</button>
               <button type="button" data-mode="h">⇔ 横向拼接</button>
               <button type="button" data-mode="v">⇕ 纵向拼接</button>
               <button type="button" data-mode="grid">▦ 宫格</button>
             </div>
+          </div>
+
+          <div class="crop-toolbar" data-for="free">
+            <span class="crop-label">整张图比例</span>
+            <div class="crop-ratios" id="colCanvasRatios">
+              ${CANVAS_RATIOS.map(v => `<button type="button" data-v="${v}">${v}</button>`).join('')}
+              <button type="button" data-v="custom">自定义</button>
+            </div>
+            <div class="crop-fields">
+              <label>宽 <input type="number" id="colW" min="50" max="${MAX_SIDE}" value="2000"></label>
+              <label>× 高 <input type="number" id="colH" min="50" max="${MAX_SIDE}" value="2000"> 像素</label>
+            </div>
+          </div>
+
+          <div class="crop-toolbar" data-for="free">
+            <span class="crop-label">分格</span>
+            <div class="crop-ratios" id="colDir">
+              <button type="button" data-v="rows">☰ 按行排</button>
+              <button type="button" data-v="cols">⫼ 按列排</button>
+            </div>
+            <label class="crop-fields collage-pattern"><span id="colPatternLabel">每行张数</span>
+              <input type="text" id="colPattern" value="" placeholder="如 2,3" title="用逗号隔开，例如 2,3 表示第一行 2 张、第二行 3 张">
+            </label>
+            <div class="crop-ratios" id="colPatternSugg"></div>
+            <button type="button" class="crop-btn" id="colEven">格子大小均分</button>
+            <select id="colFreeFit" class="collage-select">
+              <option value="cover">填满格子（可拖动选取显示部分）</option>
+              <option value="contain">完整显示（空白处留底色）</option>
+            </select>
           </div>
 
           <div class="crop-toolbar" data-for="h v">
@@ -179,9 +297,13 @@
                 <strong>拼接效果</strong>
                 <span class="crop-pane-meta" id="colInfo"></span>
               </div>
-              <div class="crop-pane-body crop-checker collage-preview">
-                <canvas id="colCanvas"></canvas>
+              <div class="crop-pane-body crop-checker collage-preview" id="colBody">
+                <div class="collage-stage" id="colStage">
+                  <canvas id="colCanvas"></canvas>
+                  <div class="collage-overlay" id="colOverlay"></div>
+                </div>
               </div>
+              <div class="crop-hint" id="colFreeHint" data-for="free">拖动<b>蓝色分隔线</b>改变每一格的大小（双击分隔线恢复均分）；在格子里<b>拖动图片</b>选择显示的部分，<b>滚轮</b>放大缩小。</div>
               <div class="crop-hint" id="colWarn"></div>
               <div class="crop-actions">
                 <select id="colFormat" aria-label="保存格式">
@@ -199,16 +321,23 @@
     const $ = id => container.querySelector('#' + id);
     const drop = $('colDrop'), fileInput = $('colFile'), work = $('colWork');
     const list = $('colList'), canvas = $('colCanvas');
+    const stage = $('colStage'), overlay = $('colOverlay'), body = $('colBody');
     const ui = {
       unify: $('colUnify'), size: $('colSize'), align: $('colAlign'),
       cols: $('colCols'), cell: $('colCell'), fit: $('colFit'),
       gap: $('colGap'), pad: $('colPad'), bg: $('colBg'), transparent: $('colTransparent'),
-      format: $('colFormat')
+      format: $('colFormat'),
+      W: $('colW'), H: $('colH'), pattern: $('colPattern'), freeFit: $('colFreeFit')
     };
 
     let images = [];  // { id, name, img, url, w, h, thumb }
     let nextId = 1;
-    let mode = 'h', aspect = 'auto';
+    let mode = 'free', aspect = 'auto';
+    // 自由拼图状态
+    let canvasRatio = '1:1';
+    const free = { dir: 'rows', groups: [], n: -1 };
+    const views = new Map(); // 图片 id → { fx, fy, z }
+    let lastLayout = null;
     let cellTouched = false; // 用户是否手动改过格子宽度
 
     // ---------- 载入图片 ----------
@@ -245,6 +374,7 @@
         // 默认格子宽度：第一张图宽度，限制在 300~1200 之间
         ui.cell.value = Math.max(300, Math.min(1200, images[0].w));
       }
+      syncFreeGroups();
       renderList();
       update();
     }
@@ -312,7 +442,9 @@
       else if (b.dataset.act === 'del') {
         URL.revokeObjectURL(images[idx].url);
         images.splice(idx, 1);
+        views.delete(id);
         if (!images.length) { work.hidden = true; drop.hidden = false; return; }
+        syncFreeGroups();
         renderList(); update();
       }
     });
@@ -359,6 +491,8 @@
     $('colClear').addEventListener('click', () => {
       images.forEach(im => URL.revokeObjectURL(im.url));
       images = [];
+      views.clear();
+      free.n = -1;
       work.hidden = true; drop.hidden = false;
     });
 
@@ -367,15 +501,47 @@
       const v = Math.round(+input.value);
       return Number.isFinite(v) && input.value !== '' ? Math.max(min, Math.min(max, v)) : def;
     };
+    // ---------- 自由拼图：分组 ----------
+    function setPattern(pat) {
+      free.groups = pat.map(c => ({ f: 1 / pat.length, cells: even(c) }));
+      ui.pattern.value = pat.join(',');
+    }
+    /** 图片数量变了：如果当前分格放不下 / 多出来，就换成默认分格 */
+    function syncFreeGroups() {
+      const n = images.length;
+      if (n === free.n) return;
+      const total = free.groups.reduce((a, g) => a + g.cells.length, 0);
+      if (total !== n) setPattern(defaultPattern(n));
+      free.n = n;
+      renderSuggestions();
+    }
+    function renderSuggestions() {
+      const n = images.length;
+      const set = new Map();
+      const add = p => { if (p.length && p.reduce((a, b) => a + b, 0) === n) set.set(p.join(','), p); };
+      add(defaultPattern(n));
+      add([n]);
+      if (n > 1) add(Array(n).fill(1));
+      if (n >= 3) { add([1, n - 1]); add([n - 1, 1]); }
+      if (n >= 4 && n % 2 === 0) add([n / 2, n / 2]);
+      if (n >= 5) { add([2, n - 2]); add([n - 2, 2]); }
+      if (n >= 6) add([1, n - 2, 1]);
+      $('colPatternSugg').innerHTML = [...set.keys()].slice(0, 7)
+        .map(k => `<button type="button" data-v="${k}" title="每${free.dir === 'cols' ? '列' : '行'} ${k.replace(/,/g, '、')} 张">${k.replace(/,/g, '+')}</button>`).join('');
+    }
+
     function options() {
       return {
         mode, aspect,
+        W: num(ui.W, 50, MAX_SIDE, 2000),
+        H: num(ui.H, 50, MAX_SIDE, 2000),
+        dir: free.dir, groups: free.groups,
         unify: ui.unify.value,
         size: num(ui.size, 10, MAX_SIDE, 1000),
         align: ui.align.value,
         cols: num(ui.cols, 1, 50, 3),
         cell: num(ui.cell, 10, MAX_SIDE, 600),
-        fit: ui.fit.value,
+        fit: mode === 'free' ? ui.freeFit.value : ui.fit.value,
         gap: num(ui.gap, 0, 500, 0),
         pad: num(ui.pad, 0, 500, 0)
       };
@@ -385,6 +551,11 @@
       container.querySelectorAll('#colModes button').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       container.querySelectorAll('#colAspects button').forEach(b => b.classList.toggle('active', b.dataset.v === aspect));
       container.querySelectorAll('[data-for]').forEach(el => { el.hidden = !el.dataset.for.split(' ').includes(mode); });
+      container.querySelectorAll('#colCanvasRatios button').forEach(b => b.classList.toggle('active', b.dataset.v === canvasRatio));
+      container.querySelectorAll('#colDir button').forEach(b => b.classList.toggle('active', b.dataset.v === free.dir));
+      $('colPatternLabel').textContent = free.dir === 'cols' ? '每列张数' : '每行张数';
+      const cur = free.groups.map(g => g.cells.length).join(',');
+      container.querySelectorAll('#colPatternSugg button').forEach(b => b.classList.toggle('active', b.dataset.v === cur));
       const horiz = mode === 'h';
       $('colUnifyLabel').textContent = horiz ? '统一高度' : '统一宽度';
       $('colSizeWrap').hidden = ui.unify.value !== 'custom';
@@ -411,11 +582,65 @@
       update();
     });
     ui.cell.addEventListener('input', () => { cellTouched = true; });
+
+    // 整张图比例：保持长边不变，按比例算另一边
+    $('colCanvasRatios').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      canvasRatio = b.dataset.v;
+      if (canvasRatio !== 'custom') applyRatio('keepLong');
+      update();
+    });
+    function applyRatio(keep) {
+      if (canvasRatio === 'custom') return;
+      const [a, b] = canvasRatio.split(':').map(Number);
+      const W = num(ui.W, 50, MAX_SIDE, 2000), H = num(ui.H, 50, MAX_SIDE, 2000);
+      if (keep === 'W') ui.H.value = clamp(Math.round(W * b / a), 50, MAX_SIDE);
+      else if (keep === 'H') ui.W.value = clamp(Math.round(H * a / b), 50, MAX_SIDE);
+      else {
+        const L = Math.max(W, H);
+        if (a >= b) { ui.W.value = L; ui.H.value = Math.round(L * b / a); }
+        else { ui.H.value = L; ui.W.value = Math.round(L * a / b); }
+      }
+    }
+    // 改宽或高时，选了比例就联动另一边；选「自定义」就各改各的
+    ui.W.addEventListener('input', () => { if (ui.W.value !== '') { applyRatio('W'); update(); } });
+    ui.H.addEventListener('input', () => { if (ui.H.value !== '') { applyRatio('H'); update(); } });
+    [ui.W, ui.H].forEach(inp => inp.addEventListener('change', () => {
+      inp.value = num(inp, 50, MAX_SIDE, 2000); applyRatio(inp === ui.W ? 'W' : 'H'); update();
+    }));
+
+    $('colDir').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b || b.dataset.v === free.dir) return;
+      free.dir = b.dataset.v;
+      renderSuggestions(); update();
+    });
+    $('colPatternSugg').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (b) { setPattern(b.dataset.v.split(',').map(Number)); update(); }
+    });
+    ui.pattern.addEventListener('input', () => {
+      const pat = parsePattern(ui.pattern.value);
+      ui.pattern.classList.toggle('bad', !pat);
+      if (!pat) return;
+      const cur = free.groups.map(g => g.cells.length);
+      if (pat.join() === cur.join()) return;
+      free.groups = pat.map(c => ({ f: 1 / pat.length, cells: even(c) }));
+      update();
+    });
+    ui.pattern.addEventListener('change', () => {
+      if (!parsePattern(ui.pattern.value)) { ui.pattern.value = free.groups.map(g => g.cells.length).join(','); ui.pattern.classList.remove('bad'); }
+    });
+    $('colEven').addEventListener('click', () => {
+      free.groups.forEach(g => { g.f = 1 / free.groups.length; g.cells = even(g.cells.length); });
+      update();
+    });
     [ui.size, ui.cols, ui.cell, ui.gap, ui.pad].forEach(inp => {
       inp.addEventListener('input', () => { if (inp.value !== '') update(); });
       inp.addEventListener('change', update);
     });
-    [ui.align, ui.fit, ui.bg, ui.transparent, ui.format].forEach(el => {
+    [ui.align, ui.fit, ui.freeFit, ui.bg, ui.transparent, ui.format].forEach(el => {
       el.addEventListener('input', update);
       el.addEventListener('change', update);
     });
@@ -433,6 +658,20 @@
       if (!transparent) { ctx.fillStyle = ui.bg.value; ctx.fillRect(0, 0, w, h); }
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
+      if (L.cells && useThumb) {
+        // 预览里把没有图片的空格子标出来（下载的图里不画）
+        ctx.save();
+        ctx.fillStyle = 'rgba(37,99,235,.08)'; ctx.strokeStyle = 'rgba(37,99,235,.6)';
+        ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5;
+        ctx.font = `${Math.max(12, Math.round(14))}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        for (const c of L.cells) {
+          if (c.idx < images.length) continue;
+          const x = c.x * k, y = c.y * k, w = c.w * k, h = c.h * k;
+          ctx.fillRect(x, y, w, h); ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+          ctx.fillStyle = 'rgba(37,99,235,.8)'; ctx.fillText('空格子', x + w / 2, y + h / 2); ctx.fillStyle = 'rgba(37,99,235,.08)';
+        }
+        ctx.restore();
+      }
       for (const it of L.items) {
         const im = images[it.i];
         const src = useThumb ? im.thumb : im.img;
@@ -446,26 +685,216 @@
     }
 
     // ---------- 预览 ----------
+    function sizesWithViews() {
+      return images.map(x => ({ w: x.w, h: x.h, ...(views.get(x.id) || {}) }));
+    }
+
+    // 预览画布按可用空间缩放显示，覆盖层和画布一样大
+    function fitStage() {
+      if (!lastLayout) return;
+      const L = lastLayout;
+      const maxW = Math.max(100, body.clientWidth - 20);
+      const maxH = Math.max(200, window.innerHeight * 0.65);
+      const s = Math.min(maxW / L.W, maxH / L.H, 1);
+      stage.style.width = Math.round(L.W * s) + 'px';
+      stage.style.height = Math.round(L.H * s) + 'px';
+    }
+    new ResizeObserver(() => { if (container.isConnected) fitStage(); }).observe(body);
+
+    // 分隔线把手
+    function renderOverlay(L) {
+      overlay.innerHTML = '';
+      overlay.classList.toggle('active', mode === 'free');
+      if (mode !== 'free' || !L.dividers) return;
+      for (const d of L.dividers) {
+        const el = document.createElement('div');
+        el.className = 'collage-divider ' + (d.horiz ? 'h' : 'v');
+        el.dataset.kind = d.kind; el.dataset.g = d.g; if (d.kind === 'cell') el.dataset.c = d.c;
+        if (d.horiz) {
+          el.style.left = (d.x / L.W * 100) + '%'; el.style.top = (d.y / L.H * 100) + '%';
+          el.style.width = (d.len / L.W * 100) + '%';
+        } else {
+          el.style.left = (d.x / L.W * 100) + '%'; el.style.top = (d.y / L.H * 100) + '%';
+          el.style.height = (d.len / L.H * 100) + '%';
+        }
+        el.title = '拖动改变格子大小，双击均分';
+        overlay.appendChild(el);
+      }
+      const tip = document.createElement('div');
+      tip.className = 'collage-tip'; tip.hidden = true; tip.id = 'colTip';
+      overlay.appendChild(tip);
+    }
+
     function update() {
       syncControls();
       if (!images.length) return;
-      const L = computeLayout(images.map(x => ({ w: x.w, h: x.h })), options());
+      if (mode === 'free') syncFreeGroups();
+      const L = computeLayout(sizesWithViews(), options());
+      lastLayout = L;
       const s = outputScale(L);
       const outW = Math.round(L.W * s), outH = Math.round(L.H * s);
       const k = Math.min(1, PREVIEW_SIDE / Math.max(L.W, L.H));
       paint(canvas.getContext('2d'), L, k, true, ui.format.value);
+      fitStage();
+      if (!drag) renderOverlay(L);
       $('colInfo').textContent = `结果 ${outW} × ${outH} 像素`;
-      $('colWarn').textContent = s < 1
+      const freeWarn = mode !== 'free' ? '' :
+        L.spare ? `格子比图片少：最后 ${L.spare} 张图片没有放进去。可以改「${free.dir === 'cols' ? '每列' : '每行'}张数」。` :
+        L.empty ? `还有 ${L.empty} 个空格子，可以再添加图片或改「${free.dir === 'cols' ? '每列' : '每行'}张数」。` : '';
+      $('colWarn').textContent = freeWarn || (s < 1
         ? `拼接后尺寸太大（${L.W} × ${L.H}），浏览器画不下，下载时会整体等比缩小到 ${outW} × ${outH}。`
-        : (mode === 'grid' && ui.fit.value === 'cover' ? '「填满格子」会裁掉图片超出格子的部分；要保留完整画面请选「完整显示」。' : '');
+        : (mode === 'grid' && ui.fit.value === 'cover' ? '「填满格子」会裁掉图片超出格子的部分；要保留完整画面请选「完整显示」。' : ''));
     }
+
+    // ---------- 自由拼图：拖动分隔线 / 拖动图片 / 滚轮缩放 ----------
+    let drag = null, raf = 0;
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; update(); }); };
+    function toLayout(e) {
+      const r = overlay.getBoundingClientRect();
+      return { x: (e.clientX - r.left) / r.width * lastLayout.W, y: (e.clientY - r.top) / r.height * lastLayout.H, scale: lastLayout.W / r.width };
+    }
+    const cellAt = p => lastLayout.cells.find(c => p.x >= c.x && p.x < c.x + c.w && p.y >= c.y && p.y < c.y + c.h);
+    function showTip(text, e) {
+      const tip = overlay.querySelector('#colTip');
+      if (!tip) return;
+      const r = overlay.getBoundingClientRect();
+      tip.hidden = false; tip.textContent = text;
+      tip.style.left = (e.clientX - r.left + 12) + 'px'; tip.style.top = (e.clientY - r.top + 12) + 'px';
+    }
+    function cellSizeText() {
+      if (!drag || !lastLayout) return '';
+      const { g, c, kind } = drag;
+      const s = outputScale(lastLayout);
+      const pick = lastLayout.cells.filter(x => x.g === g && (kind === 'group' || x.c === c || x.c === c + 1));
+      const pick2 = kind === 'group' ? lastLayout.cells.filter(x => x.g === g + 1) : [];
+      const fmt = x => `${Math.round(x.w * s)}×${Math.round(x.h * s)}`;
+      if (kind === 'group') {
+        const a = pick[0], b = pick2[0];
+        const rows = free.dir !== 'cols';
+        return rows ? `上 高${Math.round(a.h * s)} / 下 高${Math.round(b.h * s)} 像素` : `左 宽${Math.round(a.w * s)} / 右 宽${Math.round(b.w * s)} 像素`;
+      }
+      return pick.map(fmt).join(' | ') + ' 像素';
+    }
+
+    overlay.addEventListener('pointerdown', e => {
+      if (mode !== 'free' || !lastLayout || e.button > 0) return;
+      const p = toLayout(e);
+      const h = e.target.closest('.collage-divider');
+      if (h) {
+        const g = +h.dataset.g, kind = h.dataset.kind;
+        drag = { type: 'div', kind, g, c: kind === 'cell' ? +h.dataset.c : -1, el: h };
+        h.classList.add('dragging');
+      } else {
+        const c = cellAt(p);
+        if (!c || c.idx >= images.length || ui.freeFit.value !== 'cover') return;
+        const it = lastLayout.items.find(x => x.i === c.idx);
+        const im = images[c.idx];
+        const v = views.get(im.id) || { fx: 0.5, fy: 0.5, z: 1 };
+        // 记下当前真实取景中心（可能已经被边缘夹住）
+        v.fx = (it.sx + it.sw / 2) / im.w; v.fy = (it.sy + it.sh / 2) / im.h;
+        views.set(im.id, v);
+        drag = { type: 'pan', id: im.id, im, start: p, fx: v.fx, fy: v.fy, k: it.k, sw: it.sw, sh: it.sh };
+        overlay.classList.add('panning');
+      }
+      overlay.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+
+    overlay.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const p = toLayout(e);
+      const L = lastLayout, o = options();
+      if (drag.type === 'pan') {
+        const im = drag.im, v = views.get(drag.id);
+        const hx = drag.sw / 2 / im.w, hy = drag.sh / 2 / im.h;
+        v.fx = clamp(drag.fx - (p.x - drag.start.x) / drag.k / im.w, hx, 1 - hx);
+        v.fy = clamp(drag.fy - (p.y - drag.start.y) / drag.k / im.h, hy, 1 - hy);
+        schedule();
+        return;
+      }
+      const rows = free.dir !== 'cols';
+      if (drag.kind === 'group') {
+        const a = L.cells.find(x => x.g === drag.g), b = L.cells.find(x => x.g === drag.g + 1);
+        const start = rows ? a.y : a.x, end = rows ? b.y + b.h : b.x + b.w;
+        const pos = rows ? p.y : p.x;
+        const span = end - start - o.gap;
+        const S = free.groups[drag.g].f + free.groups[drag.g + 1].f;
+        const t = clamp((pos - start - o.gap / 2) / span, 0, 1);
+        const minT = Math.min(0.45, MIN_CELL / S);
+        const fa = S * clamp(t, minT, 1 - minT);
+        free.groups[drag.g].f = fa; free.groups[drag.g + 1].f = S - fa;
+      } else {
+        const g = free.groups[drag.g];
+        const a = L.cells.find(x => x.g === drag.g && x.c === drag.c), b = L.cells.find(x => x.g === drag.g && x.c === drag.c + 1);
+        const start = rows ? a.x : a.y, end = rows ? b.x + b.w : b.y + b.h;
+        const pos = rows ? p.x : p.y;
+        const span = end - start - o.gap;
+        const S = g.cells[drag.c] + g.cells[drag.c + 1];
+        const t = clamp((pos - start - o.gap / 2) / span, 0, 1);
+        const minT = Math.min(0.45, MIN_CELL / S);
+        const fa = S * clamp(t, minT, 1 - minT);
+        g.cells[drag.c] = fa; g.cells[drag.c + 1] = S - fa;
+      }
+      update();
+      // 拖动时只移动这一根线和相关的线，不重建把手（避免丢掉指针捕获）
+      moveHandles(lastLayout);
+      showTip(cellSizeText(), e);
+    });
+
+    function moveHandles(L) {
+      const els = overlay.querySelectorAll('.collage-divider');
+      if (els.length !== L.dividers.length) return;
+      L.dividers.forEach((d, i) => {
+        const el = els[i];
+        el.style.left = (d.x / L.W * 100) + '%'; el.style.top = (d.y / L.H * 100) + '%';
+        if (d.horiz) el.style.width = (d.len / L.W * 100) + '%'; else el.style.height = (d.len / L.H * 100) + '%';
+      });
+    }
+
+    function endDrag() {
+      if (!drag) return;
+      drag = null;
+      overlay.classList.remove('panning');
+      update();
+    }
+    overlay.addEventListener('pointerup', endDrag);
+    overlay.addEventListener('pointercancel', endDrag);
+
+    overlay.addEventListener('dblclick', e => {
+      const h = e.target.closest('.collage-divider');
+      if (!h) return;
+      const g = +h.dataset.g;
+      if (h.dataset.kind === 'group') {
+        const S = free.groups[g].f + free.groups[g + 1].f;
+        free.groups[g].f = free.groups[g + 1].f = S / 2;
+      } else {
+        const c = +h.dataset.c, cells = free.groups[g].cells;
+        const S = cells[c] + cells[c + 1];
+        cells[c] = cells[c + 1] = S / 2;
+      }
+      update();
+    });
+
+    overlay.addEventListener('wheel', e => {
+      if (mode !== 'free' || !lastLayout || ui.freeFit.value !== 'cover') return;
+      const c = cellAt(toLayout(e));
+      if (!c || c.idx >= images.length) return;
+      e.preventDefault();
+      const im = images[c.idx];
+      const it = lastLayout.items.find(x => x.i === c.idx);
+      const v = views.get(im.id) || { fx: 0.5, fy: 0.5, z: 1 };
+      v.fx = (it.sx + it.sw / 2) / im.w; v.fy = (it.sy + it.sh / 2) / im.h;
+      v.z = clamp((v.z || 1) * Math.exp(-e.deltaY * 0.0015), 1, 8);
+      views.set(im.id, v);
+      schedule();
+    }, { passive: false });
 
     // ---------- 导出 ----------
     const dlBtn = $('colDownload');
     dlBtn.addEventListener('click', async () => {
       if (!images.length) return;
       const type = ui.format.value;
-      const L = computeLayout(images.map(x => ({ w: x.w, h: x.h })), options());
+      const L = computeLayout(sizesWithViews(), options());
       const out = document.createElement('canvas');
       dlBtn.disabled = true;
       const old = dlBtn.textContent;
@@ -475,7 +904,7 @@
         paint(out.getContext('2d'), L, outputScale(L), false, type);
         const blob = await new Promise((resolve, reject) => out.toBlob(
           b => b ? resolve(b) : reject(new Error('导出失败，图片可能太大，请减少图片或改小尺寸后再试')), type, 0.92));
-        const tag = { h: 'horizontal', v: 'vertical', grid: 'grid' }[mode];
+        const tag = { free: 'free', h: 'horizontal', v: 'vertical', grid: 'grid' }[mode];
         saveBlob(blob, `collage_${tag}_${images.length}.${FORMATS[type]}`);
       } catch (err) {
         alert(err.message || '导出失败');
@@ -492,7 +921,7 @@
   MODULES.find(m => m.id === 'image').tools.push({
     id: 'collage',
     name: '图片拼接',
-    desc: '多张图片拼成一张：横向拼接、纵向拼接（保留完整画面）或宫格',
+    desc: '多张图片拼成一张：自由拼图（自定比例、拖动调整每格大小）、横向/纵向拼接或宫格',
     render
   });
 })();
