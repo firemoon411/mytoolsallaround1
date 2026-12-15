@@ -53,7 +53,7 @@
   function computeLayout(sizes, o) {
     const n = sizes.length;
     const gap = o.gap, pad = o.pad;
-    const items = [];
+    const items = [], slots = []; // slots：每张图占的格子（边框画在格子之外）
     let W, H;
 
     if (o.mode === 'free') return freeLayout(sizes, o);
@@ -82,6 +82,7 @@
           i, sx: 0, sy: 0, sw: sizes[i].w, sh: sizes[i].h,
           dx: horiz ? pos : pad + off, dy: horiz ? pad + off : pos, dw: d.w, dh: d.h
         });
+        slots.push(horiz ? { x: pos, y: pad, w: d.w, h: cross } : { x: pad, y: pos, w: cross, h: d.h });
         pos += (horiz ? d.w : d.h) + gap;
       });
       const main = pos - gap + pad;
@@ -102,6 +103,7 @@
         const inRow = r === rows - 1 ? n - r * cols : cols;
         const shift = Math.round((cols - inRow) * (cw + gap) / 2);
         const x = pad + shift + c * (cw + gap), y = pad + r * (ch + gap);
+        slots.push({ x, y, w: cw, h: ch });
         if (o.fit === 'cover') {
           // 填满格子，多出的部分从中间裁掉
           const k = Math.max(cw / s.w, ch / s.h);
@@ -118,7 +120,7 @@
       W = pad * 2 + cols * cw + (cols - 1) * gap;
       H = pad * 2 + rows * ch + (rows - 1) * gap;
     }
-    return { W, H, items };
+    return { W, H, items, slots };
   }
 
   /** 把源图放进格子：cover 时按 z（放大倍数）和 fx/fy（取景中心 0~1）决定取哪一块 */
@@ -182,7 +184,7 @@
         dividers.push({ kind: 'group', g: gi, horiz: rows, x: rows ? 0 : p, y: rows ? p : 0, len: rows ? W : H });
       }
     });
-    return { W, H, items, cells, dividers, spare: Math.max(0, sizes.length - idx), empty: Math.max(0, idx - sizes.length) };
+    return { W, H, items, cells, slots: cells, dividers, spare: Math.max(0, sizes.length - idx), empty: Math.max(0, idx - sizes.length) };
   }
 
   function render(container) {
@@ -268,11 +270,38 @@
             </select>
           </div>
 
+          <div class="crop-toolbar collage-border-bar">
+            <label class="collage-switch"><input type="checkbox" id="colBorderOn"> <strong>图片之间加边框</strong></label>
+            <div class="collage-border-opts" id="colBorderOpts" hidden>
+              <div class="collage-border-row">
+                <span class="crop-label">宽度</span>
+                <div class="crop-ratios" id="colBorderPresets">
+                  <button type="button" data-p="0.005">细</button>
+                  <button type="button" data-p="0.01">中</button>
+                  <button type="button" data-p="0.02">粗</button>
+                  <button type="button" data-p="0.04">特粗</button>
+                </div>
+                <label class="collage-range">图片之间 <input type="range" id="colGapRange" min="0" max="200" value="0"><input type="number" id="colGap" min="0" max="500" value="0"> 像素</label>
+              </div>
+              <div class="collage-border-row">
+                <label class="collage-check"><input type="checkbox" id="colOuter" checked> 四周也加外框</label>
+                <label class="collage-check" id="colPadSameWrap"><input type="checkbox" id="colPadSame" checked> 和中间一样宽</label>
+                <label class="collage-range" id="colPadWrap" hidden>外框 <input type="range" id="colPadRange" min="0" max="200" value="0"><input type="number" id="colPad" min="0" max="500" value="0"> 像素</label>
+              </div>
+              <div class="collage-border-row">
+                <span class="crop-label">颜色</span>
+                <div class="bdr-swatches" id="colBorderSw">
+                  ${['#ffffff', '#000000', '#e5e7eb', '#6b7280', '#f5efe0', '#fbcfe8', '#bfdbfe', '#bbf7d0'].map(c =>
+                    `<button type="button" class="bdr-sw" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}
+                </div>
+                <label class="crop-fields">其他颜色 <input type="color" id="colBorderColor" value="#ffffff"></label>
+              </div>
+            </div>
+          </div>
+
           <div class="crop-toolbar">
             <div class="crop-fields">
-              <label>图片间距 <input type="number" id="colGap" min="0" max="500" value="0"> 像素</label>
-              <label>外边框 <input type="number" id="colPad" min="0" max="500" value="0"> 像素</label>
-              <label>底色 <input type="color" id="colBg" value="#ffffff"></label>
+              <label title="图片没有填满格子时，空白处的颜色">底色 <input type="color" id="colBg" value="#ffffff"></label>
               <label class="collage-check"><input type="checkbox" id="colTransparent"> 透明底（PNG/WebP）</label>
             </div>
           </div>
@@ -326,6 +355,8 @@
       unify: $('colUnify'), size: $('colSize'), align: $('colAlign'),
       cols: $('colCols'), cell: $('colCell'), fit: $('colFit'),
       gap: $('colGap'), pad: $('colPad'), bg: $('colBg'), transparent: $('colTransparent'),
+      borderOn: $('colBorderOn'), outer: $('colOuter'), padSame: $('colPadSame'),
+      gapRange: $('colGapRange'), padRange: $('colPadRange'), borderColor: $('colBorderColor'),
       format: $('colFormat'),
       W: $('colW'), H: $('colH'), pattern: $('colPattern'), freeFit: $('colFreeFit')
     };
@@ -542,8 +573,9 @@
         cols: num(ui.cols, 1, 50, 3),
         cell: num(ui.cell, 10, MAX_SIDE, 600),
         fit: mode === 'free' ? ui.freeFit.value : ui.fit.value,
-        gap: num(ui.gap, 0, 500, 0),
-        pad: num(ui.pad, 0, 500, 0)
+        gap: ui.borderOn.checked ? num(ui.gap, 0, 500, 0) : 0,
+        pad: !ui.borderOn.checked || !ui.outer.checked ? 0
+          : ui.padSame.checked ? num(ui.gap, 0, 500, 0) : num(ui.pad, 0, 500, 0)
       };
     }
 
@@ -553,6 +585,12 @@
       container.querySelectorAll('[data-for]').forEach(el => { el.hidden = !el.dataset.for.split(' ').includes(mode); });
       container.querySelectorAll('#colCanvasRatios button').forEach(b => b.classList.toggle('active', b.dataset.v === canvasRatio));
       container.querySelectorAll('#colDir button').forEach(b => b.classList.toggle('active', b.dataset.v === free.dir));
+      $('colBorderOpts').hidden = !ui.borderOn.checked;
+      $('colPadSameWrap').hidden = !ui.outer.checked;
+      $('colPadWrap').hidden = !ui.outer.checked || ui.padSame.checked;
+      ui.gapRange.value = ui.gap.value; ui.padRange.value = ui.pad.value;
+      const bc = ui.borderColor.value.toLowerCase();
+      container.querySelectorAll('#colBorderSw .bdr-sw').forEach(b => b.classList.toggle('active', b.dataset.c === bc));
       $('colPatternLabel').textContent = free.dir === 'cols' ? '每列张数' : '每行张数';
       const cur = free.groups.map(g => g.cells.length).join(',');
       container.querySelectorAll('#colPatternSugg button').forEach(b => b.classList.toggle('active', b.dataset.v === cur));
@@ -636,6 +674,35 @@
       free.groups.forEach(g => { g.f = 1 / free.groups.length; g.cells = even(g.cells.length); });
       update();
     });
+    // ---------- 边框 ----------
+    // 打开边框时，如果宽度还是 0，按整张图短边的 1% 给一个默认值
+    const shortSide = () => lastLayout ? Math.min(lastLayout.W, lastLayout.H) : 1000;
+    ui.borderOn.addEventListener('change', () => {
+      if (ui.borderOn.checked && !num(ui.gap, 0, 500, 0)) ui.gap.value = clamp(Math.round(shortSide() * 0.01), 2, 500);
+      if (ui.borderOn.checked && !num(ui.pad, 0, 500, 0)) ui.pad.value = ui.gap.value;
+      update();
+    });
+    $('colBorderPresets').addEventListener('click', e => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      // 预设按整张图短边的百分比算（先去掉现有边框，避免越点越大）
+      const L = lastLayout, o = options();
+      const base = L ? Math.min(L.W - (mode === 'free' ? 0 : o.pad * 2), L.H - (mode === 'free' ? 0 : o.pad * 2)) : 1000;
+      ui.gap.value = clamp(Math.round(base * Number(b.dataset.p)), 1, 500);
+      if (ui.padSame.checked) ui.pad.value = ui.gap.value;
+      update();
+    });
+    [[ui.gapRange, ui.gap], [ui.padRange, ui.pad]].forEach(([range, inp]) => {
+      range.addEventListener('input', () => { inp.value = range.value; if (inp === ui.gap && ui.padSame.checked) ui.pad.value = range.value; schedule(); });
+    });
+    ui.gap.addEventListener('input', () => { if (ui.padSame.checked && ui.gap.value !== '') ui.pad.value = ui.gap.value; });
+    [ui.outer, ui.padSame].forEach(el => el.addEventListener('change', update));
+    $('colBorderSw').addEventListener('click', e => {
+      const b = e.target.closest('.bdr-sw');
+      if (b) { ui.borderColor.value = b.dataset.c; update(); }
+    });
+    ui.borderColor.addEventListener('input', update);
+
     [ui.size, ui.cols, ui.cell, ui.gap, ui.pad].forEach(inp => {
       inp.addEventListener('input', () => { if (inp.value !== '') update(); });
       inp.addEventListener('change', update);
@@ -656,6 +723,17 @@
       const transparent = ui.transparent.checked && type !== 'image/jpeg';
       ctx.clearRect(0, 0, w, h);
       if (!transparent) { ctx.fillStyle = ui.bg.value; ctx.fillRect(0, 0, w, h); }
+      if (ui.borderOn.checked && (L.slots || []).length) {
+        // 先整张涂边框色，再把每个格子恢复成底色（或透明），剩下的就是边框
+        ctx.fillStyle = ui.borderColor.value; ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = ui.bg.value;
+        for (const c of L.slots) {
+          const x0 = Math.round(c.x * k), y0 = Math.round(c.y * k);
+          const x1 = Math.round((c.x + c.w) * k), y1 = Math.round((c.y + c.h) * k);
+          if (transparent) ctx.clearRect(x0, y0, x1 - x0, y1 - y0);
+          else ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+        }
+      }
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       if (L.cells && useThumb) {
