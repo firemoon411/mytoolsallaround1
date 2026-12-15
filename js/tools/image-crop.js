@@ -70,6 +70,8 @@
               <label>左 <input type="number" min="0" step="1" data-side="left"> px</label>
               <label>右 <input type="number" min="0" step="1" data-side="right"> px</label>
             </div>
+            <label class="crop-check"><input type="checkbox" id="cropSameV"> 上下相同</label>
+            <label class="crop-check"><input type="checkbox" id="cropSameH"> 左右相同</label>
             <label class="crop-check"><input type="checkbox" id="cropSame"> 四边相同</label>
             <span class="crop-auto-msg">直接填写上下左右各去掉多少像素，和选框实时同步</span>
           </div>
@@ -119,7 +121,7 @@
     const info = $('cropInfo'), preview = $('cropPreview'), formatSel = $('cropFormat');
     const fields = container.querySelectorAll('.crop-fields:not(.crop-margins) input');
     const margins = container.querySelectorAll('#cropMargins input');
-    const sameBox = $('cropSame');
+    const sameBox = $('cropSame'), sameV = $('cropSameV'), sameH = $('cropSameH');
 
     let W = 0, H = 0;               // 原图尺寸
     let rect = null;                // 选区（原图像素）{x,y,w,h}
@@ -395,17 +397,19 @@
         const u = Math.min(v, lim);
         m = { top: u, bottom: u, left: u, right: u };
       } else {
-        m[input.dataset.side] = v;
-        // 改哪边就优先保证哪边，另一侧必要时让出空间
         const side = input.dataset.side;
-        if (side === 'top' || side === 'bottom') {
-          const other = side === 'top' ? 'bottom' : 'top';
-          m[side] = Math.min(v, H - 1);
-          m[other] = Math.min(m[other], H - 1 - m[side]);
+        const vertical = side === 'top' || side === 'bottom';
+        const pair = vertical ? sameV.checked : sameH.checked;
+        const size = vertical ? H : W;
+        const other = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[side];
+        if (pair) {
+          // 上下（或左右）相同：两边一起改，至少保留 1 像素
+          const u = Math.min(v, Math.floor((size - 1) / 2));
+          m[side] = u; m[other] = u;
         } else {
-          const other = side === 'left' ? 'right' : 'left';
-          m[side] = Math.min(v, W - 1);
-          m[other] = Math.min(m[other], W - 1 - m[side]);
+          // 改哪边就优先保证哪边，另一侧必要时让出空间
+          m[side] = Math.min(v, size - 1);
+          m[other] = Math.min(m[other], size - 1 - m[side]);
         }
       }
       applyMargins(m);
@@ -417,8 +421,20 @@
       input.addEventListener('change', () => onMarginInput(input, true));
     });
 
+    const marginInput = side => container.querySelector(`#cropMargins input[data-side="${side}"]`);
+
+    // 四边相同 = 上下相同 + 左右相同 + 上 = 左
     sameBox.addEventListener('change', () => {
-      if (sameBox.checked && W) onMarginInput(margins[0], true); // 以「上」的数值统一四边
+      if (sameBox.checked) { sameV.checked = true; sameH.checked = true; }
+      if (sameBox.checked && W) onMarginInput(marginInput('top'), true); // 以「上」的数值统一四边
+    });
+    sameV.addEventListener('change', () => {
+      if (!sameV.checked) sameBox.checked = false;
+      else if (W) onMarginInput(marginInput('top'), true); // 以「上」的数值统一上下
+    });
+    sameH.addEventListener('change', () => {
+      if (!sameH.checked) sameBox.checked = false;
+      else if (W) onMarginInput(marginInput('left'), true); // 以「左」的数值统一左右
     });
 
     // ---------- 显示 ----------
