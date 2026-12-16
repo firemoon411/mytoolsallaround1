@@ -22,7 +22,113 @@
   const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
   const MIN = 1; // 最小选区（原图像素）
 
+  // 找出 src（图片/位图/画布，尺寸 W×H）四周与背景色相近（或透明）的边，返回内容区域（原图像素），找不到返回 null
+  function detectBorder(src, W, H, tol) {
+    const s = Math.min(1, 2000 / Math.max(W, H)); // 大图先缩小再分析，速度更快
+    const w = Math.max(1, Math.round(W * s)), h = Math.max(1, Math.round(H * s));
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(src, 0, 0, w, h);
+    const d = ctx.getImageData(0, 0, w, h).data;
+    const px = (x, y) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
+
+    // 背景色：四个角里最多角都相近的那个颜色
+    const corners = [px(0, 0), px(w - 1, 0), px(0, h - 1), px(w - 1, h - 1)];
+    const t = tol * 2.55;
+    const near = (a, b) => (a[3] < 16 && b[3] < 16) ||
+      (Math.abs(a[0] - b[0]) <= t && Math.abs(a[1] - b[1]) <= t &&
+       Math.abs(a[2] - b[2]) <= t && Math.abs(a[3] - b[3]) <= t);
+    let bg = corners[0], best = -1;
+    corners.forEach(c => {
+      const n = corners.filter(o => near(c, o)).length;
+      if (n > best) { best = n; bg = c; }
+    });
+
+    const isBg = (x, y) => {
+      const i = (y * w + x) * 4;
+      return near(bg, [d[i], d[i + 1], d[i + 2], d[i + 3]]);
+    };
+    // 与背景色的平均差（透明像素不计）
+    const diff = (x, y) => {
+      const i = (y * w + x) * 4;
+      if (bg[3] < 16 && d[i + 3] < 16) return 0;
+      return Math.max((Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2])) / 3, Math.abs(d[i + 3] - bg[3]));
+    };
+    // 真正的边框颜色很平：整行/整列的平均色差要小，避免把天空、渐变这类缓慢变化的画面当成边框
+    const flat = Math.max(4, t * 0.15);
+    // 一行/一列里“非背景”像素不超过 0.3% 就算作边框，避免噪点、压缩杂色干扰
+    const rowIsBg = y => {
+      let bad = 0, sum = 0;
+      const lim = Math.max(1, w * 0.003);
+      for (let x = 0; x < w; x++) { if (!isBg(x, y) && ++bad > lim) return false; sum += diff(x, y); }
+      return sum / w <= flat;
+    };
+    const colIsBg = (x, y0, y1) => {
+      let bad = 0, sum = 0;
+      const n = y1 - y0 + 1, lim = Math.max(1, n * 0.003);
+      for (let y = y0; y <= y1; y++) { if (!isBg(x, y) && ++bad > lim) return false; sum += diff(x, y); }
+      return sum / n <= flat;
+    };
+    // 边框和内容之间应该有明显的分界；内容第一行/列和背景差别很小，说明是渐变（如天空），不算边框
+    const rowMean = y => { let sum = 0; for (let x = 0; x < w; x++) sum += diff(x, y); return sum / w; };
+    const colMean = (x, y0, y1) => { let sum = 0; for (let y = y0; y <= y1; y++) sum += diff(x, y); return sum / (y1 - y0 + 1); };
+    // 压缩图的边缘常有 1~2 行过渡色，所以往里多看几行
+    const sharpNear = (mean, from, dir, limit) => {
+      const look = Math.max(3, Math.round(limit * 0.005));
+      for (let k = 0; k < look; k++) {
+        const i = from + dir * k;
+        if (i < 0 || i >= limit) break;
+        if (mean(i) > flat * 2.5) return true;
+      }
+      return false;
+    };
+
+    let top = 0, bottom = h - 1;
+    while (top < h && rowIsBg(top)) top++;
+    if (top >= h) return null; // 整张图都是同一种颜色
+    while (bottom > top && rowIsBg(bottom)) bottom--;
+    if (top > 0 && !sharpNear(rowMean, top, 1, h)) top = 0;
+    if (bottom < h - 1 && !sharpNear(rowMean, bottom, -1, h)) bottom = h - 1;
+    let left = 0, right = w - 1;
+    while (left < w && colIsBg(left, top, bottom)) left++;
+    while (right > left && colIsBg(right, top, bottom)) right--;
+    const colM = x => colMean(x, top, bottom);
+    if (left > 0 && !sharpNear(colM, left, 1, w)) left = 0;
+    if (right < w - 1 && !sharpNear(colM, right, -1, w)) right = w - 1;
+
+    const x0 = Math.max(0, Math.floor(left / s)), y0 = Math.max(0, Math.floor(top / s));
+    const x1 = Math.min(W, Math.ceil((right + 1) / s)), y1 = Math.min(H, Math.ceil((bottom + 1) / s));
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  window.cropDetectBorder = detectBorder; // 批量去边也用它
+
+  // 顶部切换：单张裁剪 / 批量去边
   function render(container) {
+    container.innerHTML = `
+      <div class="crop-modes" role="tablist">
+        <button type="button" class="active" data-mode="single">单张裁剪</button>
+        <button type="button" data-mode="batch">批量去边</button>
+      </div>
+      <div data-pane="single"></div>
+      <div data-pane="batch" hidden></div>`;
+    const panes = {
+      single: container.querySelector('[data-pane="single"]'),
+      batch: container.querySelector('[data-pane="batch"]')
+    };
+    renderSingle(panes.single);
+    let batchReady = false;
+    container.querySelector('.crop-modes').addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const mode = btn.dataset.mode;
+      container.querySelectorAll('.crop-modes button').forEach(b => b.classList.toggle('active', b === btn));
+      Object.entries(panes).forEach(([k, el]) => { el.hidden = k !== mode; });
+      if (mode === 'batch' && !batchReady) { batchReady = true; window.cropBatchRender(panes.batch); }
+    });
+  }
+
+  function renderSingle(container) {
     container.innerHTML = `
       <div class="crop-tool">
         <label class="crop-drop" id="cropDrop">
@@ -163,6 +269,7 @@
 
     function onPaste(e) {
       if (!container.isConnected) { document.removeEventListener('paste', onPaste); return; }
+      if (container.hidden) return; // 当前在「批量去边」
       const item = [...(e.clipboardData || {}).items || []].find(i => i.type.startsWith('image/'));
       if (item) loadFile(item.getAsFile());
     }
@@ -193,53 +300,9 @@
       container.querySelectorAll('#cropRatios button').forEach(b => b.classList.toggle('active', b.dataset.i === '0'));
     }
 
-    // 找出四周与背景色相近（或透明）的边，返回内容区域（原图像素），找不到返回 null
-    function detectBorder(tol) {
-      const s = Math.min(1, 2000 / Math.max(W, H)); // 大图先缩小再分析，速度更快
-      const w = Math.max(1, Math.round(W * s)), h = Math.max(1, Math.round(H * s));
-      const cv = document.createElement('canvas');
-      cv.width = w; cv.height = h;
-      const ctx = cv.getContext('2d', { willReadFrequently: true });
-      ctx.drawImage(img, 0, 0, w, h);
-      const d = ctx.getImageData(0, 0, w, h).data;
-      const px = (x, y) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; };
-
-      // 背景色：四个角里最多角都相近的那个颜色
-      const corners = [px(0, 0), px(w - 1, 0), px(0, h - 1), px(w - 1, h - 1)];
-      const t = tol * 2.55;
-      const near = (a, b) => (a[3] < 16 && b[3] < 16) ||
-        (Math.abs(a[0] - b[0]) <= t && Math.abs(a[1] - b[1]) <= t &&
-         Math.abs(a[2] - b[2]) <= t && Math.abs(a[3] - b[3]) <= t);
-      let bg = corners[0], best = -1;
-      corners.forEach(c => {
-        const n = corners.filter(o => near(c, o)).length;
-        if (n > best) { best = n; bg = c; }
-      });
-
-      const isBg = (x, y) => {
-        const i = (y * w + x) * 4;
-        return near(bg, [d[i], d[i + 1], d[i + 2], d[i + 3]]);
-      };
-      // 一行/一列里“非背景”像素不超过 0.3% 就算作边框，避免噪点、压缩杂色干扰
-      const rowIsBg = y => { let n = 0, lim = Math.max(1, w * 0.003); for (let x = 0; x < w; x++) if (!isBg(x, y) && ++n > lim) return false; return true; };
-      const colIsBg = (x, y0, y1) => { let n = 0, lim = Math.max(1, (y1 - y0 + 1) * 0.003); for (let y = y0; y <= y1; y++) if (!isBg(x, y) && ++n > lim) return false; return true; };
-
-      let top = 0, bottom = h - 1;
-      while (top < h && rowIsBg(top)) top++;
-      if (top >= h) return null; // 整张图都是同一种颜色
-      while (bottom > top && rowIsBg(bottom)) bottom--;
-      let left = 0, right = w - 1;
-      while (left < w && colIsBg(left, top, bottom)) left++;
-      while (right > left && colIsBg(right, top, bottom)) right--;
-
-      const x0 = Math.max(0, Math.floor(left / s)), y0 = Math.max(0, Math.floor(top / s));
-      const x1 = Math.min(W, Math.ceil((right + 1) / s)), y1 = Math.min(H, Math.ceil((bottom + 1) / s));
-      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-    }
-
     $('cropAuto').addEventListener('click', () => {
       const msg = $('cropAutoMsg');
-      const r = detectBorder(+tolInput.value);
+      const r = detectBorder(img, W, H, +tolInput.value);
       if (!r) { msg.textContent = '整张图几乎是同一种颜色，没有找到内容'; return; }
       if (r.x === 0 && r.y === 0 && r.w === W && r.h === H) {
         msg.textContent = '没有发现可去除的边框，可以调高灵敏度再试';
@@ -505,7 +568,7 @@
   MODULES.find(m => m.id === 'image').tools.push({
     id: 'crop',
     name: '图片裁剪',
-    desc: '拖拽框选裁剪区域，支持常用比例，预览后下载',
+    desc: '拖拽框选裁剪区域，支持常用比例；可批量自动去除边框',
     render
   });
 })();

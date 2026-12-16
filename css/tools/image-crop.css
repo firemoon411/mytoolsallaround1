@@ -124,3 +124,53 @@
   .crop-compare { grid-template-columns: 1fr; }
   .crop-handle { width: 18px; height: 18px; margin: -9px 0 0 -9px; }
 }
+
+/* 单张裁剪 / 批量去边 切换 */
+.crop-modes { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; padding: 3px; gap: 3px; margin-bottom: 16px; background: var(--panel); }
+.crop-modes button { border: 0; background: transparent; color: var(--text); padding: 7px 18px; border-radius: 7px; font-size: 14px; cursor: pointer; }
+.crop-modes button:hover { background: var(--primary-soft); }
+.crop-modes button.active { background: var(--primary); color: #fff; }
+[data-pane][hidden] { display: none !important; }
+
+/* 批量去边（前缀 cbt-） */
+.cbt-num { width: 64px; padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; background: var(--panel); }
+.cbt-select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; background: var(--panel); }
+.crop-btn:disabled { opacity: .55; cursor: default; }
+.cbt-status { font-size: 14px; color: var(--muted); margin: 4px 0 12px; }
+.cbt-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.cbt-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; background: var(--panel); }
+.cbt-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cbt-pair { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px; cursor: zoom-in; }
+.cbt-thumb { height: 170px; display: flex; align-items: center; justify-content: center; border-radius: 6px; background: #f3f4f6; padding: 4px; min-width: 0; }
+.cbt-thumb.crop-checker { background: repeating-conic-gradient(#e5e7eb 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.cbt-thumb canvas { display: block; max-width: 100%; max-height: 100%; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.cbt-arrow { color: var(--muted); font-size: 18px; }
+.cbt-wait { height: 170px; display: flex; align-items: center; justify-content: center; color: var(--muted); background: #f3f4f6; border-radius: 6px; font-size: 14px; }
+.cbt-err { color: #dc2626; }
+.cbt-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 13px; min-height: 20px; }
+.cbt-tag { color: #047857; background: #d1fae5; border-radius: 5px; padding: 1px 7px; }
+.cbt-tag.gray { color: var(--muted); background: #f3f4f6; }
+.cbt-size { color: var(--muted); }
+.cbt-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cbt-btns .crop-btn { padding: 4px 10px; font-size: 13px; }
+.cbt-sp { flex: 1; }
+
+.cbt-lb { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.cbt-lb-box { background: var(--panel, #fff); border-radius: 12px; width: min(1400px, 100%); max-height: 100%; display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+.cbt-lb-head { display: flex; align-items: baseline; gap: 12px; }
+.cbt-lb-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cbt-lb-close { margin-left: auto; border: 0; background: none; font-size: 26px; line-height: 1; cursor: pointer; color: var(--muted); }
+.cbt-lb-body { display: flex; align-items: center; gap: 8px; min-height: 0; }
+.cbt-lb-pair { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; }
+.cbt-lb-pair figure { margin: 0; min-width: 0; }
+.cbt-lb-pair figcaption { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.cbt-lb-img { height: 70vh; display: flex; align-items: center; justify-content: center; background: #f3f4f6; border-radius: 8px; padding: 8px; }
+.cbt-lb-img canvas { display: block; max-width: 100%; max-height: 100%; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+.cbt-lb-nav { border: 1px solid var(--border); background: var(--panel); border-radius: 50%; width: 40px; height: 40px; font-size: 24px; cursor: pointer; flex: none; }
+.cbt-lb-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+
+@media (max-width: 700px) {
+  .cbt-lb-pair { grid-template-columns: 1fr; }
+  .cbt-lb-img { height: 34vh; }
+  .cbt-list { grid-template-columns: 1fr; }
+}
