@@ -140,6 +140,19 @@
 
         <div class="crop-work" id="cropWork" hidden>
           <div class="crop-toolbar">
+            <span class="crop-label">旋转</span>
+            <button type="button" class="crop-btn" id="cropRotL" title="逆时针旋转 90°">左转 90°</button>
+            <button type="button" class="crop-btn" id="cropRotR" title="顺时针旋转 90°">右转 90°</button>
+            <button type="button" class="crop-btn" id="cropFlipH" title="左右镜像">水平翻转</button>
+            <button type="button" class="crop-btn" id="cropFlipV" title="上下镜像">垂直翻转</button>
+            <label class="crop-tol">微调角度
+              <input type="range" id="cropAngle" min="-45" max="45" step="0.5" value="0">
+              <input type="number" id="cropAngleNum" class="crop-angle-num" min="-45" max="45" step="0.1" value="0"> °
+            </label>
+            <button type="button" class="crop-btn" id="cropRotReset">还原方向</button>
+          </div>
+
+          <div class="crop-toolbar">
             <span class="crop-label">比例</span>
             <div class="crop-ratios" id="cropRatios">
               ${RATIOS.map((r, i) => `<button type="button" data-i="${i}" class="${i === 0 ? 'active' : ''}">${r.label}</button>`).join('')}
@@ -190,7 +203,7 @@
               </div>
               <div class="crop-pane-body">
                 <div class="crop-stage" id="cropStage">
-                  <img id="cropImg" alt="待裁剪图片" draggable="false">
+                  <canvas id="cropImg" aria-label="待裁剪图片"></canvas>
                   <div class="crop-mask"><div class="crop-hole" id="cropHole"></div></div>
                   <div class="crop-box" id="cropBox">
                     ${HANDLES.map(h => `<span class="crop-handle h-${h}" data-h="${h}"></span>`).join('')}
@@ -229,7 +242,9 @@
     const margins = container.querySelectorAll('#cropMargins input');
     const sameBox = $('cropSame'), sameV = $('cropSameV'), sameH = $('cropSameH');
 
-    let W = 0, H = 0;               // 原图尺寸
+    const srcImg = new Image();     // 原始图片（未旋转）
+    // img 是旋转/翻转后的画布，后面所有裁剪、识别、预览、下载都以它为准
+    let W = 0, H = 0;               // 旋转/翻转后的尺寸
     let rect = null;                // 选区（原图像素）{x,y,w,h}
     let ratio = 0;                  // 0 = 自由
     let fileName = 'image';
@@ -246,16 +261,18 @@
       fileName = (file.name || 'image').replace(/\.[^.]+$/, '') || 'image';
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       objectUrl = URL.createObjectURL(file);
-      img.onload = () => {
-        W = img.naturalWidth; H = img.naturalHeight;
+      srcImg.onload = () => {
+        tf = { rot: 0, angle: 0, flip: false };
+        syncAngle();
+        renderTransform();
         drop.hidden = true; work.hidden = false;
         if (file.type === 'image/jpeg') formatSel.value = 'image/jpeg';
         else if (file.type === 'image/webp') formatSel.value = 'image/webp';
         else formatSel.value = 'image/png';
         resetRect();
       };
-      img.onerror = () => alert('图片无法读取，请换一张试试');
-      img.src = objectUrl;
+      srcImg.onerror = () => alert('图片无法读取，请换一张试试');
+      srcImg.src = objectUrl;
     }
 
     fileInput.addEventListener('change', () => loadFile(fileInput.files[0]));
@@ -278,9 +295,107 @@
     $('cropChange').addEventListener('click', () => { fileInput.value = ''; fileInput.click(); });
     $('cropReset').addEventListener('click', resetRect);
 
+    // ---------- 旋转 / 翻转 ----------
+    // 最终画面 = 旋转(rot + angle) ∘ 水平镜像(flip) ∘ 原图
+    // 垂直翻转 = 旋转 180° ∘ 水平翻转，所以只需记一个 flip
+    let tf = { rot: 0, angle: 0, flip: false };
+    const angleRange = $('cropAngle'), angleNum = $('cropAngleNum');
+
+    function renderTransform() {
+      const w0 = srcImg.naturalWidth, h0 = srcImg.naturalHeight;
+      const t = ((tf.rot % 360) + 360) % 360;
+      let w, h;
+      if (tf.angle === 0) { // 90° 的倍数：尺寸精确，不会多出空白
+        [w, h] = t % 180 ? [h0, w0] : [w0, h0];
+      } else {
+        const a = (t + tf.angle) * Math.PI / 180;
+        const c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+        w = Math.ceil(w0 * c + h0 * s - 1e-6); h = Math.ceil(w0 * s + h0 * c - 1e-6);
+      }
+      img.width = w; img.height = h; // 同时清空画布
+      const ctx = img.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      ctx.rotate((t + tf.angle) * Math.PI / 180);
+      if (tf.flip) ctx.scale(-1, 1);
+      ctx.drawImage(srcImg, -w0 / 2, -h0 / 2);
+      ctx.restore();
+      W = w; H = h;
+    }
+
+    // 微调角度后四角会多出透明空白：求画面内不含空白的最大矩形（保持旋转前的宽高比，居中）
+    function innerArea() {
+      if (!tf.angle) return { x: 0, y: 0, w: W, h: H };
+      const t = ((tf.rot % 360) + 360) % 360;
+      const [w0, h0] = t % 180 ? [srcImg.naturalHeight, srcImg.naturalWidth] : [srcImg.naturalWidth, srcImg.naturalHeight];
+      const a = tf.angle * Math.PI / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+      const k = Math.min(w0 / (w0 * c + h0 * s), h0 / (w0 * s + h0 * c));
+      const w = Math.floor(w0 * k), h = Math.floor(h0 * k);
+      return { x: (W - w) / 2, y: (H - h) / 2, w, h };
+    }
+
+    function syncAngle() {
+      angleRange.value = tf.angle;
+      if (document.activeElement !== angleNum) angleNum.value = +tf.angle.toFixed(1);
+    }
+
+    // 90° 旋转 / 翻转：选框跟着画面一起转，保留已经框好的区域
+    function applyTurn(change, mapRect) {
+      if (!W) return;
+      const oldW = W, oldH = H, r0 = rect;
+      change();
+      syncAngle();
+      renderTransform();
+      const r = mapRect(r0, oldW, oldH);
+      // 固定比例（不是 1:1、不是原图比例）转 90° 后选框比例就不对了，重新生成
+      const fixed = ratio && ratio !== 'orig' && Math.abs(r.w / r.h - currentRatio()) > 0.01;
+      if (fixed) resetRect(); else { rect = r; update(); }
+    }
+
+    $('cropRotR').addEventListener('click', () => applyTurn(
+      () => { tf.rot += 90; },
+      (r, w, h) => ({ x: h - r.y - r.h, y: r.x, w: r.h, h: r.w })));
+    $('cropRotL').addEventListener('click', () => applyTurn(
+      () => { tf.rot -= 90; },
+      (r, w) => ({ x: r.y, y: w - r.x - r.w, w: r.h, h: r.w })));
+    $('cropFlipH').addEventListener('click', () => applyTurn(
+      () => { tf.flip = !tf.flip; tf.rot = -tf.rot; tf.angle = -tf.angle; },
+      (r, w) => ({ ...r, x: w - r.x - r.w })));
+    $('cropFlipV').addEventListener('click', () => applyTurn(
+      () => { tf.flip = !tf.flip; tf.rot = 180 - tf.rot; tf.angle = -tf.angle; },
+      (r, w, h) => ({ ...r, y: h - r.y - r.h })));
+
+    let angleQueued = false;
+    function setAngle(v) {
+      if (!W) return;
+      tf.angle = clamp(Math.round((+v || 0) * 10) / 10, -45, 45);
+      syncAngle();
+      if (angleQueued) return;
+      angleQueued = true;
+      requestAnimationFrame(() => { // 拖动滑块时每帧最多重画一次
+        angleQueued = false;
+        renderTransform();
+        resetRect(); // 选框自动避开四角空白
+      });
+    }
+    angleRange.addEventListener('input', () => setAngle(angleRange.value));
+    angleNum.addEventListener('input', () => { if (angleNum.value !== '' && angleNum.value !== '-') setAngle(angleNum.value); });
+    angleNum.addEventListener('change', () => { setAngle(angleNum.value); angleNum.value = +tf.angle.toFixed(1); });
+
+    $('cropRotReset').addEventListener('click', () => {
+      if (!W) return;
+      tf = { rot: 0, angle: 0, flip: false };
+      syncAngle();
+      renderTransform();
+      resetRect();
+    });
+
     // ---------- 比例 ----------
     function currentRatio() {
-      return ratio === 'orig' ? W / H : ratio;
+      if (ratio !== 'orig') return ratio;
+      const A = innerArea(); // 原图比例：按转正后的画面算
+      return A.w / A.h;
     }
 
     $('cropRatios').addEventListener('click', e => {
@@ -314,12 +429,13 @@
       msg.textContent = `已去掉边框：上 ${r.y}、下 ${H - r.y - r.h}、左 ${r.x}、右 ${W - r.x - r.w} px。不满意可以调灵敏度，或在下面「去边」里逐边修改`;
     });
 
-    // 按当前比例生成居中的最大选区（自由比例时为整张原图）
+    // 按当前比例生成居中的最大选区（自由比例时为整张图；微调过角度时避开四角空白）
     function resetRect() {
       const r = currentRatio();
-      let w = W, h = H;
+      const A = innerArea();
+      let w = A.w, h = A.h;
       if (r) {
-        if (W / H > r) { h = H; w = h * r; } else { w = W; h = w / r; }
+        if (A.w / A.h > r) { h = A.h; w = h * r; } else { w = A.w; h = w / r; }
       }
       rect = { x: (W - w) / 2, y: (H - h) / 2, w, h };
       update();
@@ -568,7 +684,7 @@
   MODULES.find(m => m.id === 'image').tools.push({
     id: 'crop',
     name: '图片裁剪',
-    desc: '拖拽框选裁剪区域，支持常用比例；可批量自动去除边框',
+    desc: '拖拽框选裁剪区域，支持常用比例、旋转和翻转；可批量自动去除边框',
     render
   });
 })();
