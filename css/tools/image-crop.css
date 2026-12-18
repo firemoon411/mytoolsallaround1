@@ -78,7 +78,8 @@
   cursor: crosshair;
   background: repeating-conic-gradient(#e5e7eb 0 25%, #fff 0 50%) 0 0 / 16px 16px;
 }
-.crop-stage img { display: block; max-width: 100%; max-height: 65vh; pointer-events: none; }
+.crop-stage img, .crop-pane-body .crop-stage canvas { display: block; max-width: 100%; max-height: 65vh; pointer-events: none; box-shadow: none; }
+.crop-tol .crop-angle-num { width: 64px; padding: 4px 6px; }
 .crop-mask { position: absolute; left: 0; top: 0; right: 0; bottom: 0; overflow: hidden; pointer-events: none; }
 .crop-hole { position: absolute; box-shadow: 0 0 0 9999px rgba(0,0,0,.5); }
 .crop-box {
