@@ -8,7 +8,8 @@
 (function () {
   const FORMATS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
   const THUMB = 480;          // 卡片缩略图最长边
-  const BIG = 1400;           // 放大预览最长边
+  const BIG = 1400;           // 放大预览最长边（先用缩略图顶上时）
+  const FULL = 8192;          // 放大预览清晰版最长边
   const ZIP_SRC = 'vendor/jszip/jszip.min.js';
 
   let zipPromise = null;
@@ -76,6 +77,12 @@
             <button type="button" class="crop-btn primary" id="cbtZip">打包下载全部（ZIP）</button>
           </div>
 
+          <div class="crop-toolbar">
+            <span class="crop-label">背景</span>
+            <div id="cbtBgs"></div>
+            <span class="crop-auto-msg">换底色更容易看清去边后的边缘，只影响预览</span>
+          </div>
+
           <div class="cbt-status" id="cbtStatus"></div>
           <div class="cbt-list" id="cbtList"></div>
         </div>
@@ -90,13 +97,14 @@
             <div class="cbt-lb-body">
               <button type="button" class="cbt-lb-nav" id="cbtLbPrev" aria-label="上一张">‹</button>
               <div class="cbt-lb-pair">
-                <figure><figcaption>原图</figcaption><div class="cbt-lb-img"><canvas id="cbtLbOrig"></canvas></div></figure>
-                <figure><figcaption>去边后</figcaption><div class="cbt-lb-img crop-checker"><canvas id="cbtLbRes"></canvas></div></figure>
+                <figure><figcaption>原图 <span class="cbt-lb-zoom" id="cbtLbZoomO"></span></figcaption><div class="cbt-lb-img" id="cbtLbOrigView"><div class="crop-res-stage" id="cbtLbOrigStage"><canvas id="cbtLbOrig"></canvas></div></div></figure>
+                <figure><figcaption>去边后 <span class="cbt-lb-zoom" id="cbtLbZoomR"></span></figcaption><div class="cbt-lb-img crop-checker" id="cbtLbResView"><div class="crop-res-stage" id="cbtLbResStage"><canvas id="cbtLbRes"></canvas></div></div></figure>
               </div>
               <button type="button" class="cbt-lb-nav" id="cbtLbNext" aria-label="下一张">›</button>
             </div>
             <div class="cbt-lb-foot">
               <span class="crop-hint" id="cbtLbPos"></span>
+              <span class="crop-hint">滚轮或双指捏合放大，按住拖动查看，双击放大 / 还原</span>
               <button type="button" class="crop-btn primary" id="cbtLbDl">下载这一张</button>
             </div>
           </div>
@@ -108,6 +116,17 @@
     const list = $('cbtList'), statusEl = $('cbtStatus'), tolInput = $('cbtTol');
     const extraInput = $('cbtExtra'), formatSel = $('cbtFormat'), zipBtn = $('cbtZip');
     const lb = $('cbtLb');
+
+    // 放大对比里的缩放 + 预览背景
+    const bg = window.CropView.bgPicker($('cbtBgs'),
+      () => [...list.querySelectorAll('.cbt-thumb[data-res]'), $('cbtLbResView'), $('cbtLbOrigView')]);
+    const lbItem = () => items[lbIndex];
+    const lbViews = [
+      window.CropView.zoomable({ viewport: $('cbtLbOrigView'), stage: $('cbtLbOrigStage'), bar: $('cbtLbZoomO'),
+        pixelW: () => (lbItem() ? lbItem().W : 0) }),
+      window.CropView.zoomable({ viewport: $('cbtLbResView'), stage: $('cbtLbResStage'), bar: $('cbtLbZoomR'),
+        pixelW: () => (lbItem() ? finalRect(lbItem()).w : 0) })
+    ];
 
     let items = [];     // {id, file, base, type, W, H, auto, thumb, state, on, el}
     let seq = 0;
@@ -241,7 +260,7 @@
         body = `<div class="cbt-pair">
             <div class="cbt-thumb" title="原图"><canvas data-k="orig"></canvas></div>
             <div class="cbt-arrow">→</div>
-            <div class="cbt-thumb crop-checker" title="去边后"><canvas data-k="res"></canvas></div>
+            <div class="cbt-thumb crop-checker" data-res title="去边后"><canvas data-k="res"></canvas></div>
           </div>`;
         const r = finalRect(it);
         if (!it.auto) meta = '<span class="cbt-tag gray">整张几乎同一种颜色，保持原图</span>';
@@ -266,13 +285,14 @@
         o.width = it.thumb.width; o.height = it.thumb.height;
         o.getContext('2d').drawImage(it.thumb, 0, 0);
         drawPart(res, it.thumb, it, finalRect(it), THUMB);
+        window.CropView.applyBg([res.parentNode], bg.get());
       }
     }
 
     // 把 rect（原图坐标）对应的部分从 src（原图或缩略图）画到 canvas，最长边 ≤ max
     function drawPart(canvas, src, it, r, max) {
       const k = src.width / it.W;
-      const s = Math.min(1, max / Math.max(r.w, r.h));
+      const s = Math.min(1, max / Math.max(r.w, r.h), Math.sqrt(40e6 / (r.w * r.h)));
       canvas.width = Math.max(1, Math.round(r.w * s));
       canvas.height = Math.max(1, Math.round(r.h * s));
       const ctx = canvas.getContext('2d');
@@ -388,6 +408,7 @@
       if (!ready || ready.state !== 'done') return;
       lbIndex = idx;
       lb.hidden = false;
+      lbViews.forEach(v => v.reset());
       const it = ready;
       const r = finalRect(it);
       $('cbtLbTitle').textContent = it.file.name || it.base;
@@ -400,8 +421,10 @@
       try {
         const bmp = await createImageBitmap(it.file);
         if (lbIndex === idx && !lb.hidden) {
-          drawPart(o, bmp, it, { x: 0, y: 0, w: it.W, h: it.H }, BIG);
-          drawPart(res, bmp, it, finalRect(it), BIG);
+          // 清晰版用原始像素（太大的图有上限），放大后能看清边缘
+          drawPart(o, bmp, it, { x: 0, y: 0, w: it.W, h: it.H }, FULL);
+          drawPart(res, bmp, it, finalRect(it), FULL);
+          lbViews.forEach(v => v.apply());
         }
         if (bmp.close) bmp.close();
       } catch (err) { /* 保留缩略图 */ }
@@ -430,7 +453,10 @@
     }
     document.addEventListener('keydown', onKey);
     let touchX = null;
-    lb.addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, { passive: true });
+    lb.addEventListener('touchstart', e => {
+      // 放大后单指是拖动画面，不切换图片
+      touchX = e.target.closest('.cv-zoomed') || e.touches.length > 1 ? null : e.touches[0].clientX;
+    }, { passive: true });
     lb.addEventListener('touchend', e => {
       if (touchX === null) return;
       const dx = e.changedTouches[0].clientX - touchX;

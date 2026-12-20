@@ -175,3 +175,50 @@
   .cbt-lb-img { height: 34vh; }
   .cbt-list { grid-template-columns: 1fr; }
 }
+
+/* 放大查看 / 背景颜色（crop-view.js，前缀 cv-） */
+.cv-zoombar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.cv-zoombar .crop-btn { padding: 3px 10px; min-width: 34px; font-size: 13px; }
+.cv-zoom-val { min-width: 52px; text-align: center; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cv-viewport { position: relative; overflow: hidden; touch-action: none; }
+.cv-stage { transform-origin: 0 0; --z: 1; }
+.crop-res-stage { display: inline-block; max-width: 100%; line-height: 0; }
+#cropResView, .cbt-lb-img.cv-viewport { cursor: zoom-in; }
+#cropResView.cv-zoomed, .cbt-lb-img.cv-zoomed, #cropOrigView.cv-zoomed { cursor: grab; }
+.cv-viewport.cv-space, .cv-viewport.cv-space * { cursor: grab !important; }
+.cv-viewport.cv-panning, .cv-viewport.cv-panning * { cursor: grabbing !important; }
+.cv-pixelated canvas { image-rendering: pixelated; }
+.cv-viewport.cv-zoomed canvas { box-shadow: none; }
+.cv-solid canvas, .cv-solid.crop-stage canvas { box-shadow: none; }
+/* 放大后选框线条、拖动点保持原来的粗细（浏览器会把小于 1px 的边框算成 1px，所以改用阴影画线） */
+.cv-stage .crop-box {
+  border: 0; outline: 0;
+  box-shadow: inset 0 0 0 calc(2px / var(--z)) #fff, 0 0 0 calc(1px / var(--z)) rgba(0,0,0,.5);
+  background-size: calc(1px / var(--z)) 100%, calc(1px / var(--z)) 100%, 100% calc(1px / var(--z)), 100% calc(1px / var(--z));
+}
+.cv-stage .crop-handle {
+  width: calc(12px / var(--z)); height: calc(12px / var(--z));
+  margin: calc(-6px / var(--z)) 0 0 calc(-6px / var(--z));
+  border: 0; box-shadow: inset 0 0 0 calc(1px / var(--z)) var(--primary); border-radius: calc(2px / var(--z));
+}
+@media (max-width: 900px) {
+  .cv-stage .crop-handle { width: calc(18px / var(--z)); height: calc(18px / var(--z)); margin: calc(-9px / var(--z)) 0 0 calc(-9px / var(--z)); }
+}
+.cv-viewport { user-select: none; -webkit-user-select: none; }
+.cv-bgs { display: flex; flex-wrap: wrap; gap: 6px; }
+.cv-bg {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  border-radius: 8px; padding: 4px 10px 4px 6px; font-size: 13px; cursor: pointer; position: relative;
+}
+.cv-bg:hover { border-color: var(--primary); }
+.cv-bg.active { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); color: var(--primary); }
+.cv-bg i { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(0,0,0,.25); display: inline-block; }
+.cv-bg i.crop-checker { background-size: 8px 8px; }
+.cv-custom i { background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red); }
+.cv-custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.cbt-lb-pair figcaption { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cbt-lb-zoom.cv-zoombar { display: inline-flex; margin: 0; }
+.cbt-lb-zoom .crop-btn { padding: 2px 8px; }
+.cbt-lb-img .crop-res-stage canvas { max-height: calc(70vh - 16px); }
+@media (max-width: 700px) { .cbt-lb-img .crop-res-stage canvas { max-height: calc(34vh - 16px); } }
