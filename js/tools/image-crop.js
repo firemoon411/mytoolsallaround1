@@ -195,13 +195,20 @@
             <span class="crop-auto-msg">直接填写上下左右各去掉多少像素，和选框实时同步</span>
           </div>
 
+          <div class="crop-toolbar">
+            <span class="crop-label">背景</span>
+            <div id="cropBgs"></div>
+            <span class="crop-auto-msg">换一种底色，更容易看清裁剪后的边缘（透明部分也会显示成这个颜色，下载的图片不受影响）</span>
+          </div>
+
           <div class="crop-compare">
             <section class="crop-pane">
               <div class="crop-pane-head">
                 <strong>原图</strong>
                 <span class="crop-pane-meta" id="cropOrigInfo"></span>
               </div>
-              <div class="crop-pane-body">
+              <div id="cropZoomO"></div>
+              <div class="crop-pane-body" id="cropOrigView">
                 <div class="crop-stage" id="cropStage">
                   <canvas id="cropImg" aria-label="待裁剪图片"></canvas>
                   <div class="crop-mask"><div class="crop-hole" id="cropHole"></div></div>
@@ -210,7 +217,7 @@
                   </div>
                 </div>
               </div>
-              <div class="crop-hint">在图片上拖动可框选新区域；拖动选框可移动；拖动边角可调整大小。</div>
+              <div class="crop-hint">在图片上拖动可框选新区域；拖动选框可移动；拖动边角可调整大小。<br>滚轮或双指捏合可放大；放大后按住空格（或鼠标中键、或在图片外的空白处）拖动来移动画面。</div>
             </section>
 
             <section class="crop-pane">
@@ -218,9 +225,11 @@
                 <strong>裁剪结果</strong>
                 <span class="crop-pane-meta" id="cropInfo"></span>
               </div>
-              <div class="crop-pane-body crop-checker">
-                <canvas id="cropPreview"></canvas>
+              <div id="cropZoomR"></div>
+              <div class="crop-pane-body crop-checker" id="cropResView">
+                <div class="crop-res-stage" id="cropResStage"><canvas id="cropPreview"></canvas></div>
               </div>
+              <div class="crop-hint">滚轮或双指捏合放大，按住拖动移动画面，双击放大 / 还原。放大到 200% 以上会显示清晰的像素格，方便检查边缘。</div>
               <div class="crop-actions">
                 <select id="cropFormat" aria-label="保存格式">
                   <option value="image/png">PNG（无损）</option>
@@ -241,6 +250,19 @@
     const fields = container.querySelectorAll('.crop-fields:not(.crop-margins) input');
     const margins = container.querySelectorAll('#cropMargins input');
     const sameBox = $('cropSame'), sameV = $('cropSameV'), sameH = $('cropSameH');
+
+    // ---------- 放大查看 / 背景颜色 ----------
+    const origView = window.CropView.zoomable({
+      viewport: $('cropOrigView'), stage, bar: $('cropZoomO'),
+      pixelW: () => W,
+      canPan: e => !stage.contains(e.target) // 原图里拖动是框选，图片外的空白处才拖动画面
+    });
+    const resView = window.CropView.zoomable({
+      viewport: $('cropResView'), stage: $('cropResStage'), bar: $('cropZoomR'),
+      pixelW: () => (rect ? rounded().w : 0),
+      onChange: z => { if ((z > 1 && !drag) !== previewHi) schedulePreview(); }
+    });
+    window.CropView.bgPicker($('cropBgs'), () => [$('cropResView'), $('cropOrigView'), stage]);
 
     const srcImg = new Image();     // 原始图片（未旋转）
     // img 是旋转/翻转后的画布，后面所有裁剪、识别、预览、下载都以它为准
@@ -266,6 +288,7 @@
         syncAngle();
         renderTransform();
         drop.hidden = true; work.hidden = false;
+        origView.reset(); resView.reset();
         if (file.type === 'image/jpeg') formatSel.value = 'image/jpeg';
         else if (file.type === 'image/webp') formatSel.value = 'image/webp';
         else formatSel.value = 'image/png';
@@ -322,6 +345,7 @@
       ctx.drawImage(srcImg, -w0 / 2, -h0 / 2);
       ctx.restore();
       W = w; H = h;
+      if (origView.zoom > 1) origView.apply();
     }
 
     // 微调角度后四角会多出透明空白：求画面内不含空白的最大矩形（保持旋转前的宽高比，居中）
@@ -511,6 +535,10 @@
 
     stage.addEventListener('pointermove', e => {
       if (!drag) return;
+      if (origView.isPinching()) { // 第二根手指放下 = 捏合缩放，取消这次框选
+        rect = drag.r0; drag = null; update();
+        return;
+      }
       const p = toImage(e);
       const r = currentRatio();
       const { mode, r0, start } = drag;
@@ -531,7 +559,11 @@
       update();
     });
 
-    const endDrag = () => { drag = null; };
+    const endDrag = () => {
+      if (!drag) return;
+      drag = null;
+      if (resView.zoom > 1) schedulePreview(); // 拖动时结果是低清预览，松手后换成清晰的
+    };
     stage.addEventListener('pointerup', endDrag);
     stage.addEventListener('pointercancel', endDrag);
 
@@ -639,21 +671,29 @@
       fields.forEach(f => { if (document.activeElement !== f) f.value = c[f.dataset.k]; });
       const m = { top: c.y, left: c.x, bottom: H - c.y - c.h, right: W - c.x - c.w };
       margins.forEach(f => { if (document.activeElement !== f) f.value = m[f.dataset.side]; });
-      if (!previewQueued) {
-        previewQueued = true;
-        requestAnimationFrame(() => { previewQueued = false; drawPreview(); });
-      }
+      schedulePreview();
     }
 
+    function schedulePreview() {
+      if (previewQueued) return;
+      previewQueued = true;
+      requestAnimationFrame(() => { previewQueued = false; drawPreview(); });
+    }
+
+    // 平时预览最长边 1000px；结果图放大查看时换成原始像素（太大的图有上限）
+    let previewHi = false;
     function drawPreview() {
       const c = rounded();
-      const max = 1000;
-      const s = Math.min(1, max / Math.max(c.w, c.h));
+      previewHi = resView.zoom > 1 && !drag;
+      const s = previewHi
+        ? Math.min(1, 8192 / Math.max(c.w, c.h), Math.sqrt(40e6 / (c.w * c.h)))
+        : Math.min(1, 1000 / Math.max(c.w, c.h));
       preview.width = Math.max(1, Math.round(c.w * s));
       preview.height = Math.max(1, Math.round(c.h * s));
       const ctx = preview.getContext('2d');
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, c.x, c.y, c.w, c.h, 0, 0, preview.width, preview.height);
+      if (resView.zoom > 1) resView.apply(); // 选区变了，重新限制拖动范围、更新比例
     }
 
     // ---------- 下载 ----------
