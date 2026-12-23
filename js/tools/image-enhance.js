@@ -247,15 +247,6 @@
           </div>
           <div class="enh-note" id="enhNote" hidden></div>
 
-          <div class="crop-toolbar enh-view">
-            <span class="crop-label">查看</span>
-            <div class="crop-ratios" id="enhView">
-              <button type="button" data-v="fit" class="active">适应窗口</button>
-              <button type="button" data-v="zoom">放大对比（看细节）</button>
-            </div>
-            <span class="crop-hint enh-view-hint" id="enhViewHint" hidden>按住拖动可移动，左右两边同步</span>
-          </div>
-
           <div class="crop-compare">
             <section class="crop-pane">
               <div class="crop-pane-head">
@@ -301,9 +292,16 @@
 
     let src = null;          // 实际送进模型的输入 canvas
     let fileName = 'image';
-    let kind = 'photo', scale = 4, view = 'fit';
+    let kind = 'photo', scale = 4;
     let done = null;         // 已完成时的设置，用来判断「设置改了」
     let job = 0, running = false;
+
+    // ---------- 放大查看 / 预览底色：左右同步，方便对比同一位置 ----------
+    const origView = CropView.pane({ body: origBody, content: origCv, pixelW: () => src ? src.width : 0 });
+    const outView = CropView.pane({ body: outBody, content: outCv, pixelW: () => outCv.width });
+    CropView.link(origView, outView);
+    CropView.bgBar(container.querySelector('.crop-compare'), () => [origBody, outBody],
+      '滚轮或双指放大可以看细节，左右两边同步移动。');
 
     function setStatus(text, progress, isError) {
       statusBox.hidden = false;
@@ -364,7 +362,9 @@
         outCv.width = 1; outCv.height = 1;
         $('enhInfo').textContent = '';
         downloadBtn.disabled = true;
-        applyView();
+        // 两边铺到同样大小（小图会被拉大），方便对比
+        const k = Math.max(1, 2000 / Math.max(W, H));
+        origView.fit(W * k, H * k); outView.fit(W * k, H * k);
         run();
       };
       img.onerror = () => { URL.revokeObjectURL(url); alert('图片无法读取，请换一张试试'); };
@@ -393,7 +393,7 @@
       const octx = outCv.getContext('2d');
       octx.imageSmoothingQuality = 'high';
       octx.drawImage(src, 0, 0, W, H);
-      applyView();
+      outView.apply(); // 输出尺寸变了，更新显示比例
       $('enhInfo').textContent = `${W} × ${H} px`;
 
       try {
@@ -445,55 +445,6 @@
       refreshRunBtn();
     }
 
-    // ---------- 查看：适应窗口 / 放大对比 ----------
-    function applyView() {
-      const zoom = view === 'zoom' && src;
-      container.querySelector('.enh-tool').classList.toggle('enh-zoom', !!zoom);
-      $('enhViewHint').hidden = !zoom;
-      if (zoom) {
-        // 两边都按结果的像素大小显示，原图被拉伸到同样大小，方便对比同一位置
-        const w = outCv.width > 1 ? outCv.width : src.width * scale;
-        const h = outCv.height > 1 ? outCv.height : src.height * scale;
-        for (const cv of [origCv, outCv]) { cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
-        requestAnimationFrame(() => {
-          // 默认看中间
-          const b = outBody;
-          b.scrollLeft = (b.scrollWidth - b.clientWidth) / 2;
-          b.scrollTop = (b.scrollHeight - b.clientHeight) / 2;
-          syncFrom(b);
-        });
-      } else {
-        for (const cv of [origCv, outCv]) { cv.style.width = ''; cv.style.height = ''; }
-      }
-    }
-
-    let syncing = false;
-    function syncFrom(a) {
-      if (syncing) return;
-      syncing = true;
-      const b = a === origBody ? outBody : origBody;
-      b.scrollLeft = a.scrollLeft; b.scrollTop = a.scrollTop;
-      requestAnimationFrame(() => { syncing = false; });
-    }
-    [origBody, outBody].forEach(body => {
-      body.addEventListener('scroll', () => { if (view === 'zoom') syncFrom(body); });
-      let drag = null;
-      body.addEventListener('pointerdown', e => {
-        if (view !== 'zoom' || e.button !== 0) return;
-        drag = { x: e.clientX, y: e.clientY, l: body.scrollLeft, t: body.scrollTop };
-        body.setPointerCapture(e.pointerId);
-        body.classList.add('dragging');
-      });
-      body.addEventListener('pointermove', e => {
-        if (!drag) return;
-        body.scrollLeft = drag.l - (e.clientX - drag.x);
-        body.scrollTop = drag.t - (e.clientY - drag.y);
-      });
-      const end = () => { drag = null; body.classList.remove('dragging'); };
-      body.addEventListener('pointerup', end);
-      body.addEventListener('pointercancel', end);
-    });
-
     // ---------- 事件 ----------
     fileInput.addEventListener('change', () => loadFile(fileInput.files[0]));
     ['dragenter', 'dragover'].forEach(ev => container.addEventListener(ev, e => {
@@ -524,11 +475,6 @@
       refreshRunBtn();
     });
     dnInput.addEventListener('input', () => { $('enhDnVal').textContent = dnInput.value; refreshRunBtn(); });
-    $('enhView').addEventListener('click', e => {
-      const b = e.target.closest('button'); if (!b) return;
-      view = b.dataset.v; setActive($('enhView'), view);
-      applyView();
-    });
     runBtn.addEventListener('click', run);
     stopBtn.addEventListener('click', stop);
 

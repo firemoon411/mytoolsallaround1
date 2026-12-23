@@ -183,7 +183,7 @@
                 <span class="crop-pane-meta" id="bgrInfo"></span>
               </div>
               <div class="crop-pane-body crop-checker bgr-result">
-                <canvas id="bgrPreview" hidden></canvas>
+                <canvas id="bgrPreview"></canvas>
                 <div class="bgr-status" id="bgrStatus">
                   <div id="bgrStatusText">准备中…</div>
                   <div class="bgr-bar"><div id="bgrBar"></div></div>
@@ -214,6 +214,18 @@
     let bg = '';           // 当前背景色，'' 为透明
     let job = 0;           // 防止连续换图时旧结果覆盖新结果
 
+    // ---------- 放大查看 / 预览底色 ----------
+    const origBody = img.parentElement, outBody = preview.parentElement;
+    let hiOut = false;     // 右边当前是否已经是高清预览
+    const origView = CropView.pane({ body: origBody, content: img, pixelW: () => W });
+    const outView = CropView.pane({
+      body: outBody, content: preview, pixelW: () => W,
+      onChange: z => { if (cut && z > 1 && !hiOut) drawPreview(); }
+    });
+    outView.stage.hidden = true;
+    CropView.link(origView, outView);
+    CropView.bgBar(container.querySelector('.crop-compare'), () => [origBody, outBody]);
+
     function setStatus(text, progress, isError) {
       statusBox.hidden = false;
       statusBox.classList.toggle('error', !!isError);
@@ -237,6 +249,7 @@
         W = Math.round(W * s); H = Math.round(H * s);
         drop.hidden = true; work.hidden = false;
         $('bgrOrigInfo').textContent = `${img.naturalWidth} × ${img.naturalHeight} px`;
+        origView.fit(W, H); outView.fit(W, H);
         process();
       };
       img.onerror = () => alert('图片无法读取，请换一张试试');
@@ -246,7 +259,7 @@
     async function process() {
       const my = ++job;
       cut = null;
-      preview.hidden = true;
+      outView.stage.hidden = true;
       downloadBtn.disabled = true;
       $('bgrInfo').textContent = '';
       try {
@@ -261,10 +274,11 @@
         if (my !== job) return;
         cut = result;
         statusBox.hidden = true;
-        preview.hidden = false;
+        outView.stage.hidden = false;
         downloadBtn.disabled = false;
         $('bgrInfo').textContent = `${W} × ${H} px`;
         drawPreview();
+        origView.apply(); // 等待时可能已经放大了原图，让右边跟上
       } catch (err) {
         if (my !== job) return;
         console.error(err);
@@ -317,7 +331,8 @@
 
     function drawPreview() {
       if (!cut) return;
-      const s = Math.min(1, 1000 / Math.max(W, H));
+      hiOut = outView.zoom > 1; // 放大查看时用原图清晰度，才能看清抠图边缘
+      const s = Math.min(1, (hiOut ? CropView.hiSide(W, H) : 1000) / Math.max(W, H));
       compose(preview, Math.max(1, Math.round(W * s)), Math.max(1, Math.round(H * s)), bg);
     }
 

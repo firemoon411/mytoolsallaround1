@@ -11,7 +11,7 @@
   const MAX_SIDE = 6000;        // 超大图先缩小，避免内存不够
   const MAX_HISTORY = 30;
   const VIEW_MAX = 1400;        // 预览画布的最大边长（显示用，下载时用原尺寸）
-  const ZOOMS = [1, 1.5, 2, 3, 4];
+  const VIEW_HI = 8e6;          // 放大涂抹时预览画布最多 800 万像素
 
   let sessionPromise = null;
 
@@ -255,16 +255,13 @@
             <label class="crop-tol wmr-size" title="快捷键 [ 和 ]">笔刷大小
               <input type="range" id="wmrSize" min="4" max="120" value="28"><span id="wmrSizeVal">28</span>
             </label>
-            <label class="crop-tol">缩放
-              <select id="wmrZoom">${ZOOMS.map(z => `<option value="${z}">${z === 1 ? '适应窗口' : z * 100 + '%'}</option>`).join('')}</select>
-            </label>
             <button type="button" class="crop-btn" id="wmrUndo" disabled title="Ctrl+Z">↶ 撤销</button>
             <button type="button" class="crop-btn" id="wmrRedo" disabled title="Ctrl+Y">↷ 重做</button>
             <button type="button" class="crop-btn" id="wmrClear" disabled>清除涂抹</button>
             <button type="button" class="crop-btn" id="wmrReset" disabled>恢复原图</button>
             <button type="button" class="crop-btn" id="wmrChange">换一张图片</button>
           </div>
-          <div class="crop-hint wmr-tip">在右边图上用画笔把水印<strong>涂满（比水印稍大一圈效果更好）</strong>，再点「开始去除」。没去干净可以再涂一次、再去除；按住「对比原图」可以看处理前的样子。</div>
+          <div class="crop-hint wmr-tip">在右边图上用画笔把水印<strong>涂满（比水印稍大一圈效果更好）</strong>，再点「开始去除」。没去干净可以再涂一次、再去除；按住「对比原图」可以看处理前的样子。水印很小时，滚动滚轮放大再涂；放大后按住空格（或鼠标中键）拖动画面，手机用双指。</div>
 
           <div class="crop-compare">
             <section class="crop-pane">
@@ -273,7 +270,7 @@
                 <span class="crop-pane-meta" id="wmrOrigInfo"></span>
               </div>
               <div class="crop-pane-body wmr-body" id="wmrLeftBody">
-                <div class="wmr-stage"><canvas id="wmrOrig"></canvas></div>
+                <div class="wmr-stage" id="wmrOrigStage"><canvas id="wmrOrig"></canvas></div>
               </div>
             </section>
 
@@ -285,9 +282,9 @@
               <div class="crop-pane-body wmr-body" id="wmrRightBody">
                 <div class="wmr-stage" id="wmrStage">
                   <canvas id="wmrView"></canvas>
-                  <div class="wmr-cursor" id="wmrCursor" hidden></div>
-                  <div class="wmr-rect" id="wmrRect" hidden></div>
                 </div>
+                <div class="wmr-cursor" id="wmrCursor" hidden></div>
+                <div class="wmr-rect" id="wmrRect" hidden></div>
                 <div class="bgr-status wmr-status" id="wmrStatus" hidden>
                   <div id="wmrStatusText"></div>
                   <div class="bgr-bar"><div id="wmrBar"></div></div>
@@ -313,7 +310,7 @@
     const drop = $('wmrDrop'), fileInput = $('wmrFile'), work = $('wmrWork');
     const origView = $('wmrOrig'), view = $('wmrView'), stage = $('wmrStage');
     const cursorEl = $('wmrCursor'), rectEl = $('wmrRect');
-    const sizeInput = $('wmrSize'), zoomSel = $('wmrZoom');
+    const sizeInput = $('wmrSize');
     const statusBox = $('wmrStatus'), statusText = $('wmrStatusText'), bar = $('wmrBar');
     const runBtn = $('wmrRun'), undoBtn = $('wmrUndo'), redoBtn = $('wmrRedo');
     const clearBtn = $('wmrClear'), resetBtn = $('wmrReset'), downloadBtn = $('wmrDownload');
@@ -330,6 +327,29 @@
     let showOrig = false;
     let edited = false;     // 是否做过去除
     let undoStack = [], redoStack = [];
+
+    // ---------- 放大查看 / 预览底色：左右同步 ----------
+    const onView = e => view.contains(e.target);  // 在图上按下 = 涂抹；图外空白处 = 拖动画面
+    const origPane = CropView.pane({ body: leftBody, stage: $('wmrOrigStage'), pixelW: () => W });
+    const viewPane = CropView.pane({
+      body: rightBody, stage, pixelW: () => W,
+      canPan: e => !onView(e) && !statusBox.contains(e.target), canDbl: e => !onView(e),
+      onChange: onZoom, onPinch: cancelDraw
+    });
+    CropView.link(origPane, viewPane);
+    CropView.bgBar(container.querySelector('.crop-compare'), () => [leftBody, rightBody], '');
+    // 第一次放大时把预览画布换成更清晰的
+    function onZoom(z) {
+      if (cur && z > 1 && setViewSize(CropView.hiSide(W, H, VIEW_HI))) { refreshSmall(); redraw(); }
+    }
+    // 预览画布的最长边；尺寸有变化时返回 true
+    function setViewSize(side) {
+      const vs = Math.min(1, side / Math.max(W, H));
+      const w = Math.max(1, Math.round(W * vs)), h = Math.max(1, Math.round(H * vs));
+      if (w === VW && h === VH && view.width === w && view.height === h) return false;
+      VW = view.width = w; VH = view.height = h;
+      return true;
+    }
 
     function setStatus(text, progress, isError) {
       statusBox.hidden = false;
@@ -386,7 +406,7 @@
       if (!cur) return;
       const ctx = view.getContext('2d');
       ctx.clearRect(0, 0, VW, VH);
-      if (showOrig) { ctx.drawImage(origView, 0, 0); return; }
+      if (showOrig) { ctx.drawImage(origView, 0, 0, VW, VH); return; }
       ctx.drawImage(curSmall, 0, 0);
       overlay.width = VW; overlay.height = VH;
       const o = overlay.getContext('2d');
@@ -395,20 +415,6 @@
       o.fillStyle = 'rgba(255, 40, 80, 0.55)';
       o.fillRect(0, 0, VW, VH);
       ctx.drawImage(overlay, 0, 0);
-    }
-
-    function applyZoom() {
-      if (!cur) return;
-      const z = +zoomSel.value;
-      // “适应窗口”时的显示尺寸
-      const bw = Math.max(200, rightBody.clientWidth - 22);
-      const bh = Math.max(240, window.innerHeight * 0.65);
-      const dispW = Math.round(Math.min(bw / W, bh / H, 1) * W * z) || 1;
-      const dispH = Math.round(dispW * H / W) || 1;
-      for (const c of [view, origView]) { c.style.width = dispW + 'px'; c.style.height = dispH + 'px'; }
-      leftBody.classList.toggle('zoomed', z > 1);
-      rightBody.classList.toggle('zoomed', z > 1);
-      updateCursorSize();
     }
 
     // 显示像素 → 原图像素 的比例
@@ -441,8 +447,20 @@
       }
       last = p;
     }
+    let redrawQueued = false;
+    function queueRedraw() {
+      if (redrawQueued) return;
+      redrawQueued = true;
+      requestAnimationFrame(() => { redrawQueued = false; redraw(); });
+    }
+    // 第二根手指放下 = 缩放画面，取消刚开始的这一笔
+    function cancelDraw() {
+      if (!drawing) return;
+      drawing = false; rectStart = null; rectEl.hidden = true;
+      restore(undoStack.pop());
+    }
     function moveCursor(e) {
-      const r = stage.getBoundingClientRect();
+      const r = rightBody.getBoundingClientRect();
       cursorEl.style.left = (e.clientX - r.left) + 'px';
       cursorEl.style.top = (e.clientY - r.top) + 'px';
     }
@@ -456,14 +474,14 @@
       if (tool === 'rect') {
         rectStart = { e: { x: e.clientX, y: e.clientY }, p };
       } else {
-        strokeTo(p); redraw();
+        strokeTo(p); queueRedraw();
       }
     });
     view.addEventListener('pointermove', e => {
       moveCursor(e);
       if (!drawing) return;
       if (tool === 'rect') {
-        const r = stage.getBoundingClientRect();
+        const r = rightBody.getBoundingClientRect();
         const x0 = Math.min(rectStart.e.x, e.clientX) - r.left, y0 = Math.min(rectStart.e.y, e.clientY) - r.top;
         Object.assign(rectEl.style, {
           left: x0 + 'px', top: y0 + 'px',
@@ -471,7 +489,7 @@
         });
         rectEl.hidden = false;
       } else {
-        strokeTo(toImage(e)); redraw();
+        strokeTo(toImage(e)); queueRedraw();
       }
     });
     function endDraw(e) {
@@ -538,8 +556,6 @@
         const s = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
         W = Math.max(1, Math.round(img.naturalWidth * s));
         H = Math.max(1, Math.round(img.naturalHeight * s));
-        const vs = Math.min(1, VIEW_MAX / Math.max(W, H));
-        VW = Math.max(1, Math.round(W * vs)); VH = Math.max(1, Math.round(H * vs));
         orig = makeCanvas(W, H);
         const ox = orig.getContext('2d');
         ox.fillStyle = '#fff'; ox.fillRect(0, 0, W, H);   // 透明图垫白，模型只认 RGB
@@ -547,16 +563,14 @@
         URL.revokeObjectURL(url);
         cur = cloneCanvas(orig);
         maskC = makeCanvas(W, H);
-        origView.width = view.width = VW;
-        origView.height = view.height = VH;
-        const vx = origView.getContext('2d');
-        vx.imageSmoothingQuality = 'high';
-        vx.drawImage(orig, 0, 0, VW, VH);
+        CropView.drawOriginal(origView, orig, W, H);
+        setViewSize(VIEW_MAX);
         undoStack = []; redoStack = []; edited = false;
         statusBox.hidden = true;
         drop.hidden = true; work.hidden = false;
+        origPane.fit(W, H); viewPane.fit(W, H);
         $('wmrOrigInfo').textContent = `${img.naturalWidth} × ${img.naturalHeight} px` + (s < 1 ? `（已缩小到 ${W} × ${H}）` : '');
-        refreshSmall(); applyZoom(); redraw(); updateButtons();
+        refreshSmall(); updateCursorSize(); redraw(); updateButtons();
         getSession(() => {}).catch(() => {});   // 提前在后台加载模型
       };
       img.onerror = () => { URL.revokeObjectURL(url); alert('图片无法读取，请换一张试试'); };
@@ -590,7 +604,6 @@
       if (b) setTool(b.dataset.tool);
     });
     sizeInput.addEventListener('input', () => { $('wmrSizeVal').textContent = sizeInput.value; updateCursorSize(); });
-    zoomSel.addEventListener('change', applyZoom);
     undoBtn.addEventListener('click', undo);
     redoBtn.addEventListener('click', redo);
     clearBtn.addEventListener('click', () => {
@@ -617,19 +630,8 @@
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => hold.addEventListener(ev, holdOff));
     hold.addEventListener('contextmenu', e => e.preventDefault());
 
-    // 放大后左右两边一起滚动
-    let syncing = false;
-    function sync(from, to) {
-      from.addEventListener('scroll', () => {
-        if (syncing) { syncing = false; return; }
-        syncing = true;
-        to.scrollLeft = from.scrollLeft; to.scrollTop = from.scrollTop;
-      });
-    }
-    sync(leftBody, rightBody); sync(rightBody, leftBody);
-
     function onKey(e) {
-      if (!container.isConnected) { document.removeEventListener('keydown', onKey); window.removeEventListener('resize', applyZoom); return; }
+      if (!container.isConnected) { document.removeEventListener('keydown', onKey); return; }
       if (work.hidden || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'range') return;
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
@@ -645,7 +647,6 @@
       else if (k === 'enter') run();
     }
     document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', applyZoom);
 
     // ---------- 下载 ----------
     downloadBtn.addEventListener('click', () => {

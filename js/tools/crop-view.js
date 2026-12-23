@@ -1,7 +1,10 @@
 /**
- * 图片裁剪 / 批量去边 共用：
+ * 所有图片功能共用的「放大查看」和「预览底色」：
  *  - CropView.zoomable：图片区域放大缩小、拖动查看（滚轮 / 双指捏合 / 按钮 / 双击）
- *  - CropView.bgPicker：切换预览背景颜色，方便看清边缘（选择会记住）
+ *  - CropView.pane：给普通的预览框一次性加上缩放按钮和放大功能（内部用 zoomable）
+ *  - CropView.link：左右两个预览框同步放大、移动，方便对比同一位置
+ *  - CropView.sharp：放大后把缩小的预览换成原图清晰度
+ *  - CropView.bgPicker / bgBar：切换预览背景颜色，方便看清边缘（选择会记住，不影响下载）
  */
 (function () {
   const BG_KEY = 'cropPreviewBg';
@@ -71,9 +74,10 @@
    * viewport：外框（overflow hidden），stage：被缩放的内容，bar：放按钮的容器
    * pixelW()：内容对应的真实图片宽度（像素），用来显示「实际像素」比例和 1:1
    * canPan(e)：单指 / 左键按下时是否拖动画面（否则交给内容自己处理，比如裁剪框）
-   * onChange(z)：缩放改变后回调
+   * canWheel(e) / canDbl(e)：滚轮 / 双击是否用来缩放画面
+   * onChange(z)：缩放改变后回调；onTap(e)：按下没有拖动就松开；onPinch()：第二根手指放下
    */
-  function zoomable({ viewport, stage, bar, pixelW, canPan = () => true, onChange }) {
+  function zoomable({ viewport, stage, bar, pixelW, canPan = () => true, canWheel = () => true, canDbl = () => true, onChange, onTap, onPinch }) {
     viewport.classList.add('cv-viewport');
     stage.classList.add('cv-stage');
     if (bar) {
@@ -88,6 +92,7 @@
     const valEl = bar && bar.querySelector('.cv-zoom-val');
     let z = 1, tx = 0, ty = 0;
     let space = false;
+    const peers = []; // 同步缩放的其他预览框：{ view, when }
 
     // 不缩放时（z = 1）内容在屏幕上的宽度
     function fitWidth() {
@@ -103,7 +108,7 @@
       return Math.max(4, MAX_PIXEL_SCALE * pw / fw);
     }
 
-    function apply() {
+    function apply(fromPeer) {
       // 平移限制：图片至少留 60px 在可视区内
       const vr = viewport.getBoundingClientRect();
       stage.style.transform = '';
@@ -122,6 +127,7 @@
       viewport.classList.toggle('cv-zoomed', z > 1);
       viewport.classList.toggle('cv-pixelated', ps >= 2);
       if (onChange) onChange(z);
+      if (fromPeer !== true) peers.forEach(p => { if (p.when()) p.view.follow(z, tx, ty); });
     }
 
     // 以屏幕上某一点为中心缩放（该点下的图片内容保持不动）
@@ -154,10 +160,12 @@
     });
 
     viewport.addEventListener('wheel', e => {
+      if (!canWheel(e)) return;
       e.preventDefault();
       zoomAt(z * Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX, e.clientY);
     }, { passive: false });
     viewport.addEventListener('dblclick', e => {
+      if (!canDbl(e)) return;
       if (z > 1) reset(); else zoomAt(3, e.clientX, e.clientY);
     });
 
@@ -168,8 +176,9 @@
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
-        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z };
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         pan = null;
+        if (onPinch) onPinch();
         e.stopPropagation(); // 第二根手指不交给裁剪框
         return;
       }
@@ -187,7 +196,12 @@
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pinch && pointers.size >= 2) {
         const [a, b] = [...pointers.values()];
-        zoomAt(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2);
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+        // 两指一起移动 = 平移
+        tx += mx - pinch.x; ty += my - pinch.y;
+        pinch.x = mx; pinch.y = my;
+        apply();
+        zoomAt(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, mx, my);
       } else if (pan) {
         tx = pan.tx + e.clientX - pan.x;
         ty = pan.ty + e.clientY - pan.y;
@@ -197,7 +211,12 @@
     const end = e => {
       pointers.delete(e.pointerId);
       if (pointers.size < 2) pinch = null;
-      if (pointers.size === 0 && pan) { pan = null; viewport.classList.remove('cv-panning'); }
+      if (pointers.size === 0 && pan) {
+        const moved = Math.hypot(e.clientX - pan.x, e.clientY - pan.y) > 4;
+        if (onTap && e.type === 'pointerup' && e.button === 0 && !space && !moved) onTap(e);
+        pan = null;
+        viewport.classList.remove('cv-panning');
+      }
     };
     ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => viewport.addEventListener(ev, end));
     viewport.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
@@ -225,12 +244,94 @@
     window.addEventListener('resize', onResize);
 
     return {
-      reset, apply,
+      reset, apply, peers,
+      follow(nz, x, y) { z = nz; tx = x; ty = y; apply(true); },
       get zoom() { return z; },
       isPinching: () => !!pinch,
       isPanning: () => !!pan || space
     };
   }
 
-  window.CropView = { zoomable, bgPicker, applyBg, getBg };
+  // 两个预览框同步缩放和移动；when() 返回 false 时各看各的
+  function link(a, b, when = () => true) {
+    a.peers.push({ view: b, when });
+    b.peers.push({ view: a, when });
+  }
+
+  /**
+   * 给一个预览框（crop-pane-body）加上放大功能。
+   * content：要放大的元素（canvas / img，会包进一层），或传 stage 使用现成的容器。
+   * 其余参数同 zoomable。返回值多一个 fit(w, h, keep)：按图片宽高设定显示大小，
+   * 之后画布换成高清 / 低清都不会跳动；keep = true 时保留当前的放大状态。
+   */
+  function pane({ body, content, stage, ...opts }) {
+    if (!stage) {
+      stage = document.createElement('div');
+      content.before(stage);
+      stage.append(content);
+    }
+    stage.classList.add('cv-fit');
+    const bar = document.createElement('div');
+    body.before(bar);
+    body.classList.add('cv-page');
+    const view = zoomable({ viewport: body, stage, bar, ...opts });
+    view.stage = stage;
+    view.fit = (w, h, keep) => {
+      stage.style.width = `min(100%, ${w}px, calc(var(--cv-maxh, 65vh) * ${w / h}))`;
+      stage.style.aspectRatio = `${w} / ${h}`;
+      if (keep) view.apply(); else view.reset();
+    };
+    return view;
+  }
+
+  /**
+   * 平时用缩小的预览图（计算快），放大后停顿片刻再换成高清的。
+   * needed()：高清图是否比当前预览更清晰；render()：把高清结果画到预览画布上。
+   * 用法：每次画完低清预览调用 invalidate()，缩放改变时调用 request()。
+   */
+  function sharp({ view, needed, render, delay = 300 }) {
+    let timer = 0, fresh = false;
+    const body = view.stage.parentElement;
+    function cancel() { clearTimeout(timer); timer = 0; body.classList.remove('cv-busy'); }
+    function request() {
+      if (fresh || timer || view.zoom <= 1 || !needed()) return;
+      timer = setTimeout(() => {
+        body.classList.add('cv-busy');
+        timer = setTimeout(() => { // 先让「正在加载」显示出来
+          if (body.isConnected && view.zoom > 1) {
+            try { render(); fresh = true; } catch (e) { console.error(e); }
+          }
+          cancel();
+        }, 40);
+      }, delay);
+    }
+    return { request, invalidate() { fresh = false; cancel(); request(); } };
+  }
+
+  // 高清预览的尺寸：最多 maxPixels 像素，避免太慢或内存不够。返回最长边
+  function hiSide(W, H, maxPixels = 16e6) {
+    return Math.floor(Math.max(W, H) * Math.min(1, Math.sqrt(maxPixels / (W * H))));
+  }
+
+  // 把原图按最清晰的尺寸画到画布上
+  function drawOriginal(canvas, img, W, H) {
+    const s = hiSide(W, H) / Math.max(W, H);
+    canvas.width = Math.max(1, Math.round(W * s));
+    canvas.height = Math.max(1, Math.round(H * s));
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  }
+
+  // 在 before 前面插入一行「预览底色」，targets() 返回要换底色的元素
+  function bgBar(before, targets, tip = '图片可以用滚轮或双指放大，按住拖动查看。') {
+    const row = document.createElement('div');
+    row.className = 'crop-toolbar cv-bgbar';
+    row.innerHTML = `<span class="crop-label">预览底色</span><div></div>
+      <span class="crop-hint">只是方便看清边缘和透明部分，不影响下载的图片。${tip}</span>`;
+    before.before(row);
+    return bgPicker(row.querySelector('div'), targets);
+  }
+
+  window.CropView = { zoomable, bgPicker, applyBg, getBg, pane, link, sharp, hiSide, drawOriginal, bgBar };
 })();

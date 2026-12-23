@@ -534,6 +534,30 @@
     const opt = { leakPos: 'random', leakSeed: 1, dateOn: false, date: toDateValue(new Date()),
       dateFmt: 'short', dateColor: 'orange', frame: 'none' };
     let pending = false;
+    let hi = null;           // 放大查看时用的高清原图像素（用到时才生成）
+
+    // ---------- 放大查看 / 预览底色 ----------
+    const origBody = origCanvas.parentElement, outBody = preview.parentElement;
+    const origView = CropView.pane({ body: origBody, content: origCanvas, pixelW: () => W });
+    const outView = CropView.pane({ body: outBody, content: preview, pixelW: () => src ? framedSize()[0] : 0, onChange: () => sharp.request() });
+    const sharp = CropView.sharp({
+      view: outView,
+      needed: () => src && CropView.hiSide(W, H) > PREVIEW_SIDE,
+      render() {
+        hi = hi || sourceAt(img, W, H, CropView.hiSide(W, H));
+        const res = process(hi.data, hi.w, hi.h, params, style, opt);
+        preview.width = res.width; preview.height = res.height;
+        preview.getContext('2d').drawImage(res, 0, 0);
+      }
+    });
+    // 加了相框后左右画面大小不同，就各看各的
+    CropView.link(origView, outView, () => opt.frame === 'none');
+    CropView.bgBar(container.querySelector('.adj-main'), () => [origBody, outBody]);
+    // 原图尺寸加上相框后的大小
+    function framedSize() {
+      const f = frameSizes(W, H, opt.frame);
+      return [W + f[1] + f[3], H + f[0] + f[2]];
+    }
 
     $('filmDate').value = opt.date;
 
@@ -554,8 +578,9 @@
         drop.hidden = true; work.hidden = false;
         $('filmOrigInfo').textContent = `${W} × ${H} px`;
         src = sourceAt(img, W, H, PREVIEW_SIDE);
-        origCanvas.width = src.w; origCanvas.height = src.h;
-        origCanvas.getContext('2d').putImageData(src.data, 0, 0);
+        hi = null;
+        CropView.drawOriginal(origCanvas, img, W, H);
+        origView.fit(W, H); outView.fit(...framedSize());
         drawThumbs();
         update();
       };
@@ -593,6 +618,8 @@
         const res = process(src.data, src.w, src.h, params, style, opt);
         preview.width = res.width; preview.height = res.height;
         preview.getContext('2d').drawImage(res, 0, 0);
+        outView.fit(...framedSize(), true);
+        sharp.invalidate();
         const [ow, oh] = outSize();
         $('filmInfo').textContent = `${ow} × ${oh} px`;
       });

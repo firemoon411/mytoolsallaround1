@@ -267,6 +267,25 @@
     let outData = null;
     let params = { ...ZERO };
     let pending = false;
+    let hi = null;           // 放大查看时用的高清原图像素（用到时才生成）
+
+    // ---------- 放大查看 / 预览底色 ----------
+    const origBody = origCanvas.parentElement, outBody = preview.parentElement;
+    const origView = CropView.pane({ body: origBody, content: origCanvas, pixelW: () => W });
+    const outView = CropView.pane({ body: outBody, content: preview, pixelW: () => W, onChange: () => sharp.request() });
+    const sharp = CropView.sharp({
+      view: outView,
+      needed: () => src && CropView.hiSide(W, H) > PREVIEW_SIDE,
+      render() {
+        hi = hi || sourceAt(img, W, H, CropView.hiSide(W, H));
+        const out = new ImageData(hi.w, hi.h);
+        adjust(hi.data.data, out.data, hi.w, hi.h, params);
+        preview.width = hi.w; preview.height = hi.h;
+        preview.getContext('2d').putImageData(out, 0, 0);
+      }
+    });
+    CropView.link(origView, outView);
+    CropView.bgBar(container.querySelector('.adj-main'), () => [origBody, outBody]);
 
     // ---------- 载入图片 ----------
     function loadFile(file) {
@@ -288,9 +307,9 @@
         $('adjInfo').textContent = `${W} × ${H} px`;
 
         src = sourceAt(img, W, H, PREVIEW_SIDE);
-        origCanvas.width = preview.width = src.w;
-        origCanvas.height = preview.height = src.h;
-        origCanvas.getContext('2d').putImageData(src.data, 0, 0);
+        hi = null;
+        CropView.drawOriginal(origCanvas, img, W, H);
+        origView.fit(W, H); outView.fit(W, H);
         outData = new ImageData(src.w, src.h);
 
         drawThumbs();
@@ -318,7 +337,9 @@
       requestAnimationFrame(() => {
         pending = false;
         adjust(src.data.data, outData.data, src.w, src.h, params);
+        preview.width = src.w; preview.height = src.h;
         preview.getContext('2d').putImageData(outData, 0, 0);
+        sharp.invalidate();
       });
     }
 

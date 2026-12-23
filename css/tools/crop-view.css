@@ -1,0 +1,21 @@
+/* ---------- 图片功能共用：放大查看 / 预览底色（js/tools/crop-view.js，前缀 cv-） ----------
+   基础样式在 image-crop.css 末尾；这个文件要放在各功能样式之后引入 */
+.cv-page { cursor: zoom-in; }
+.crop-pane-body.cv-page { flex: none; } /* 左右两个预览框一样高，放大后同一位置正好并排 */
+.cv-page.cv-zoomed { cursor: grab; }
+.cv-page:not(.cv-zoomed) { touch-action: pan-y; } /* 没放大时，手机上仍可在图片上滑动页面 */
+.cv-fit { position: relative; flex: none; line-height: 0; }
+.crop-pane-body .cv-fit > canvas, .crop-pane-body .cv-fit > img {
+  display: block; width: 100%; height: 100%; max-width: none; max-height: none;
+}
+.cv-pixelated img { image-rendering: pixelated; }
+.cv-bgbar { margin: 0 0 12px; }
+.crop-tool .cv-bgbar .crop-label { flex: none; min-width: 0; font-size: 14px; }
+.cv-bgbar .crop-hint { margin-top: 0; }
+.cv-busy::after {
+  content: '正在加载清晰图…';
+  position: absolute; right: 8px; top: 8px; z-index: 3;
+  padding: 3px 8px; border-radius: 6px;
+  background: rgba(17,24,39,.8); color: #fff; font-size: 12px; line-height: 1.5;
+  pointer-events: none;
+}

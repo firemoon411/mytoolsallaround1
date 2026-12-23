@@ -128,6 +128,16 @@
     let color = '#ffffff';
     let raf = 0;
 
+    // ---------- 放大查看 / 预览底色（加边框后尺寸不同，左右各自放大） ----------
+    const origBody = origCanvas.parentElement, outBody = outCanvas.parentElement;
+    let hiOut = false;            // 右边当前是否已经是高清预览
+    const origView = CropView.pane({ body: origBody, content: origCanvas, pixelW: () => W });
+    const outView = CropView.pane({
+      body: outBody, content: outCanvas, pixelW: () => W ? layout().w : 0,
+      onChange: z => { if (W && z > 1 && !hiOut) update(); }
+    });
+    CropView.bgBar(container.querySelector('.crop-compare'), () => [origBody, outBody]);
+
     // ---------- 载入图片 ----------
     function loadFile(file) {
       if (!file || !file.type.startsWith('image/')) { alert('请选择图片文件'); return; }
@@ -146,12 +156,9 @@
           range.max = Math.max(50, Math.round(short / 2));
           setUniform(Math.max(4, Math.round(short * 0.04)));
         }
-        const s = Math.min(1, PREVIEW_MAX / Math.max(W, H));
-        origCanvas.width = Math.max(1, Math.round(W * s));
-        origCanvas.height = Math.max(1, Math.round(H * s));
-        const g = origCanvas.getContext('2d');
-        g.imageSmoothingQuality = 'high';
-        g.drawImage(img, 0, 0, origCanvas.width, origCanvas.height);
+        CropView.drawOriginal(origCanvas, img, W, H);
+        origView.fit(W, H);
+        outView.reset();
         update();
       };
       img.onerror = () => alert('图片无法读取，请换一张试试');
@@ -315,10 +322,12 @@
 
     function redraw() {
       const L = layout();
-      const s = Math.min(1, PREVIEW_MAX / Math.max(L.w, L.h));
+      hiOut = outView.zoom > 1; // 放大查看时用原图清晰度
+      const s = Math.min(1, (hiOut ? CropView.hiSide(L.w, L.h) : PREVIEW_MAX) / Math.max(L.w, L.h));
       outCanvas.width = Math.max(1, Math.round(L.w * s));
       outCanvas.height = Math.max(1, Math.round(L.h * s));
       draw(outCanvas.getContext('2d'), L, s, outCanvas.width, outCanvas.height, color);
+      outView.fit(L.w, L.h, true);
       const es = exportScale(L);
       const ow = Math.round(L.w * es), oh = Math.round(L.h * es);
       const sides = SIDES.filter(([k]) => L.b[k] > 0).map(([k, n]) => `${n} ${L.b[k]}`).join('，');

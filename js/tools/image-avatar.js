@@ -105,6 +105,9 @@
     const zoomIn = $('avtZoom'), sizeSel = $('avtSize'), formatSel = $('avtFormat'), bgSel = $('avtBg');
     const pvs = [$('avtPvL'), $('avtPvM'), $('avtPvS'), $('avtPvSq')];
 
+    // 预览底色：看清圆形边缘和透明的空白处
+    CropView.bgBar(container.querySelector('.crop-compare'), () => [stage, ...pvs], '');
+
     const img = new Image();
     let fileName = 'image', objectUrl = null;
     let src = null;           // 当前方向的源图（旋转后是 canvas）
