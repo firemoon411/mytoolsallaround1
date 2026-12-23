@@ -3,7 +3,6 @@
 .blr-tool .crop-toolbar .crop-label { flex: 1; min-width: 200px; font-size: 13px; }
 
 .blr-stage { position: relative; display: inline-block; line-height: 0; max-width: 100%; }
-.crop-pane-body .blr-stage canvas#blrOrig { display: block; max-width: 100%; max-height: 65vh; }
 .crop-pane-body .blr-stage .blr-overlay {
   position: absolute; left: 0; top: 0;
   width: 100%; height: 100%;
@@ -34,3 +33,5 @@
 .blr-btns .crop-btn { flex: 1; padding: 4px 6px; font-size: 13px; }
 .blr-check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .blr-check input { accent-color: var(--primary); margin: 0; }
+.crop-tool .blr-pan-tip { margin: 0 0 6px; font-size: 12px; }
+.cv-pixelated .blr-overlay { image-rendering: auto; }

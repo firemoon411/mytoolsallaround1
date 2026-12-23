@@ -691,7 +691,7 @@
       const ctx = preview.getContext('2d');
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, c.x, c.y, c.w, c.h, 0, 0, preview.width, preview.height);
-      if (resView.zoom > 1) resView.apply(); // 选区变了，重新限制拖动范围、更新比例
+      resView.apply(); // 选区变了，重新限制拖动范围、更新比例
     }
 
     // ---------- 下载 ----------

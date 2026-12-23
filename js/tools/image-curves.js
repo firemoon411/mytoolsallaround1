@@ -223,6 +223,25 @@
     let sel = -1;              // 当前通道选中的点序号
     let probe = null;          // 在原图上点的颜色 [r,g,b]
     let pending = false;
+    let hi = null;             // 放大查看时用的高清原图像素（用到时才生成）
+
+    // ---------- 放大查看 / 预览底色 ----------
+    const origBody = origCanvas.parentElement, outBody = preview.parentElement;
+    const origView = CropView.pane({ body: origBody, content: origCanvas, pixelW: () => W, onTap: pickColor });
+    const outView = CropView.pane({ body: outBody, content: preview, pixelW: () => W, onChange: () => sharp.request() });
+    const sharp = CropView.sharp({
+      view: outView,
+      needed: () => src && CropView.hiSide(W, H) > PREVIEW_SIDE,
+      render() {
+        hi = hi || sourceAt(img, W, H, CropView.hiSide(W, H));
+        const out = new ImageData(hi.w, hi.h);
+        applyLuts(hi.data.data, out.data, buildLuts(curves));
+        preview.width = hi.w; preview.height = hi.h;
+        preview.getContext('2d').putImageData(out, 0, 0);
+      }
+    });
+    CropView.link(origView, outView);
+    CropView.bgBar(container.querySelector('.crv-main'), () => [origBody, outBody]);
 
     // ---------- 曲线编辑器 ----------
     let gSize = 256, dpr = 1;
@@ -496,8 +515,8 @@
       changed(true);
     });
 
-    // 在原图上点 → 曲线上标出这个颜色
-    origCanvas.addEventListener('click', e => {
+    // 在原图上点（没有拖动）→ 曲线上标出这个颜色
+    function pickColor(e) {
       if (!src) return;
       const r = origCanvas.getBoundingClientRect();
       const x = Math.floor((e.clientX - r.left) / r.width * src.w), y = Math.floor((e.clientY - r.top) / r.height * src.h);
@@ -505,7 +524,7 @@
       const i = (y * src.w + x) * 4, d = src.data.data;
       probe = [d[i], d[i + 1], d[i + 2]];
       drawGraph();
-    });
+    }
 
     // ---------- 载入图片 ----------
     function loadFile(file) {
@@ -524,9 +543,9 @@
         $('crvInfo').textContent = `${W} × ${H} px`;
 
         src = sourceAt(img, W, H, PREVIEW_SIDE);
-        origCanvas.width = preview.width = src.w;
-        origCanvas.height = preview.height = src.h;
-        origCanvas.getContext('2d').putImageData(src.data, 0, 0);
+        hi = null;
+        CropView.drawOriginal(origCanvas, img, W, H);
+        origView.fit(W, H); outView.fit(W, H);
         outData = new ImageData(src.w, src.h);
         hist = histograms(src.data.data);
         probe = null;
@@ -556,7 +575,9 @@
       requestAnimationFrame(() => {
         pending = false;
         applyLuts(src.data.data, outData.data, buildLuts(curves));
+        preview.width = src.w; preview.height = src.h;
         preview.getContext('2d').putImageData(outData, 0, 0);
+        sharp.invalidate();
       });
     }
 

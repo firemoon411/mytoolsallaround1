@@ -376,6 +376,7 @@
 
               <div class="adj-group" id="blrPaintGroup" hidden>
                 <div class="adj-group-title">涂抹工具（在左边原图上画）</div>
+                <div class="crop-hint blr-pan-tip">滚轮可放大细涂；放大后按住空格（或鼠标中键）拖动画面，手机用双指</div>
                 ${seg('blrDraw', DRAW_TOOLS, 'brush')}
                 ${slider('blrSize', '笔刷大小', 1, 100, 20)}
                 ${slider('blrFeather', '边缘柔和', 0, 100, 15)}
@@ -416,6 +417,33 @@
     let showMask = true;
     let drawing = null, hover = null, tiltDrag = null;
     let pending = false;
+    let hi = null, hiBlur = null, hiKey = ''; // 放大查看时用的高清原图和模糊结果（用到时才生成）
+    const HI_PIXELS = 8e6;   // 模糊计算较慢，高清预览最多 800 万像素
+
+    // ---------- 放大查看 / 预览底色 ----------
+    const origBody = $('blrStage').parentElement, outBody = preview.parentElement;
+    // 左图上要涂抹 / 拖动清晰带时，单指和左键留给涂抹；按住空格或鼠标中键拖动画面
+    const free = e => st.range === 'all' || !overlay.contains(e.target);
+    const origView = CropView.pane({
+      body: origBody, stage: $('blrStage'), pixelW: () => W, canPan: free, canDbl: free,
+      onChange: () => { if (src) drawOverlay(); },
+      onPinch: () => { drawing = tiltDrag = hover = null; }
+    });
+    const outView = CropView.pane({ body: outBody, content: preview, pixelW: () => W, onChange: () => sharp.request() });
+    const blurKeyOf = () => `${st.type}|${st.strength}|${st.type === 'motion' ? st.angle : 0}`;
+    const sharp = CropView.sharp({
+      view: outView,
+      needed: () => src && CropView.hiSide(W, H, HI_PIXELS) > PREVIEW_SIDE,
+      render() {
+        hi = hi || sourceAt(img, W, H, CropView.hiSide(W, H, HI_PIXELS));
+        if (hiKey !== blurKeyOf()) { hiBlur = blurAll(hi.data, hi.w, hi.h, st); hiKey = blurKeyOf(); }
+        const out = compose(hi.data, hiBlur, buildMask(hi.w, hi.h, st), hi.w, hi.h);
+        preview.width = hi.w; preview.height = hi.h;
+        preview.getContext('2d').putImageData(new ImageData(out, hi.w, hi.h), 0, 0);
+      }
+    });
+    CropView.link(origView, outView);
+    CropView.bgBar(container.querySelector('.adj-main'), () => [origBody, outBody]);
 
     function loadFile(file) {
       if (!file || !file.type.startsWith('image/')) { alert('请选择图片文件'); return; }
@@ -430,9 +458,9 @@
         drop.hidden = true; work.hidden = false;
         $('blrOrigInfo').textContent = `${W} × ${H} px`;
         src = sourceAt(img, W, H, PREVIEW_SIDE);
-        origCanvas.width = overlay.width = src.w;
-        origCanvas.height = overlay.height = src.h;
-        origCanvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(src.data), src.w, src.h), 0, 0);
+        hi = hiBlur = null; hiKey = '';
+        CropView.drawOriginal(origCanvas, img, W, H);
+        origView.fit(W, H); outView.fit(W, H);
         st.ops = []; st.redo = [];
         blurKey = '';
         syncButtons();
@@ -452,7 +480,7 @@
       pending = true;
       requestAnimationFrame(() => {
         pending = false;
-        const key = `${st.type}|${st.strength}|${st.type === 'motion' ? st.angle : 0}`;
+        const key = blurKeyOf();
         if (key !== blurKey) {
           blurCache = blurAll(src.data, src.w, src.h, st);
           blurKey = key;
@@ -461,6 +489,7 @@
         const out = compose(src.data, blurCache, mask, src.w, src.h);
         preview.width = src.w; preview.height = src.h;
         preview.getContext('2d').putImageData(new ImageData(out, src.w, src.h), 0, 0);
+        sharp.invalidate();
         const [ow, oh] = outSize();
         const empty = (st.range === 'paint' || st.range === 'keep') && !st.ops.some(o => o.tool !== 'erase');
         $('blrInfo').textContent = empty
@@ -472,6 +501,10 @@
 
     // ---------- 左图上的涂抹标记 / 清晰带 / 笔刷光标 ----------
     function drawOverlay() {
+      // 放大后标记层也跟着提高清晰度（最多 3 倍），笔刷圆圈才不会糊
+      const k = Math.min(3, Math.max(1, origView.zoom));
+      const ow = Math.round(src.w * k), oh = Math.round(src.h * k);
+      if (overlay.width !== ow || overlay.height !== oh) { overlay.width = ow; overlay.height = oh; }
       const w = overlay.width, h = overlay.height;
       const ctx = overlay.getContext('2d');
       ctx.clearRect(0, 0, w, h);
@@ -542,7 +575,7 @@
     }
 
     overlay.addEventListener('pointerdown', e => {
-      if (!src || e.button > 0) return;
+      if (!src || e.button > 0 || origView.isPinching()) return;
       const p = posOf(e);
       if (st.range === 'tilt') {
         tiltDrag = { start: p, pos: st.tilt.pos };
@@ -596,7 +629,7 @@
     }
     overlay.addEventListener('pointerup', endDraw);
     overlay.addEventListener('pointercancel', endDraw);
-    overlay.addEventListener('pointerleave', () => { hover = null; if (!drawing) drawOverlay(); });
+    overlay.addEventListener('pointerleave', () => { hover = null; if (src && !drawing) drawOverlay(); });
 
     // ---------- 面板控件 ----------
     function bindSeg(id, fn) {
@@ -633,7 +666,7 @@
       $('blrPaintGroup').hidden = !(st.range === 'paint' || st.range === 'keep');
       $('blrTiltGroup').hidden = st.range !== 'tilt';
       $('blrTip').textContent = TIPS[st.range];
-      $('blrStage').className = 'blr-stage mode-' + st.range;
+      RANGES.forEach(([k]) => $('blrStage').classList.toggle('mode-' + k, k === st.range));
     }
 
     bindSeg('blrType', k => {
@@ -673,7 +706,7 @@
     }
     document.addEventListener('keydown', onKey);
 
-    window.addEventListener('resize', () => { if (container.isConnected) drawOverlay(); });
+    window.addEventListener('resize', () => { if (container.isConnected && src) drawOverlay(); });
 
     // ---------- 选图 ----------
     fileInput.addEventListener('change', () => loadFile(fileInput.files[0]));

@@ -332,7 +332,7 @@
                   <div class="collage-overlay" id="colOverlay"></div>
                 </div>
               </div>
-              <div class="crop-hint" id="colFreeHint" data-for="free">拖动<b>蓝色分隔线</b>改变每一格的大小（双击分隔线恢复均分）；在格子里<b>拖动图片</b>选择显示的部分，<b>滚轮</b>放大缩小。</div>
+              <div class="crop-hint" id="colFreeHint" data-for="free">拖动<b>蓝色分隔线</b>改变每一格的大小（双击分隔线恢复均分）；在格子里<b>拖动图片</b>选择显示的部分，<b>滚轮</b>放大缩小格子里的图。想放大整张检查，用上面的「＋」或 Ctrl+滚轮，放大后按住空格拖动。</div>
               <div class="crop-hint" id="colWarn"></div>
               <div class="crop-actions">
                 <select id="colFormat" aria-label="保存格式">
@@ -370,6 +370,29 @@
     const views = new Map(); // 图片 id → { fx, fy, z }
     let lastLayout = null;
     let cellTouched = false; // 用户是否手动改过格子宽度
+
+    // ---------- 放大查看 / 预览底色 ----------
+    // 自由拼图「填满格子」时，在图上拖动 / 滚轮是调整格子里的图片，放大整张用按钮、Ctrl+滚轮或双指
+    const adjustsCell = e => overlay.contains(e.target) && mode === 'free' &&
+      (ui.freeFit.value === 'cover' || !!e.target.closest('.collage-divider'));
+    const view = CropView.pane({
+      body, stage,
+      pixelW: () => lastLayout ? lastLayout.W * outputScale(lastLayout) : 0,
+      canPan: e => !adjustsCell(e), canDbl: e => !adjustsCell(e),
+      canWheel: e => e.ctrlKey || e.metaKey || !adjustsCell(e),
+      onChange: () => sharp.request(),
+      onPinch: () => endDrag()
+    });
+    const sharp = CropView.sharp({
+      view,
+      needed: () => lastLayout && images.length > 0,
+      render() {
+        const L = lastLayout;
+        const k = Math.min(outputScale(L), CropView.hiSide(L.W, L.H) / Math.max(L.W, L.H));
+        paint(canvas.getContext('2d'), L, k, false, ui.format.value, true);
+      }
+    });
+    CropView.bgBar(container.querySelector('.crop-compare'), () => [body], '点「＋」放大拼接效果，可以检查接缝和边缘。');
 
     // ---------- 载入图片 ----------
     function loadOne(file) {
@@ -474,7 +497,7 @@
         URL.revokeObjectURL(images[idx].url);
         images.splice(idx, 1);
         views.delete(id);
-        if (!images.length) { work.hidden = true; drop.hidden = false; return; }
+        if (!images.length) { view.reset(); work.hidden = true; drop.hidden = false; return; }
         syncFreeGroups();
         renderList(); update();
       }
@@ -524,6 +547,7 @@
       images = [];
       views.clear();
       free.n = -1;
+      view.reset();
       work.hidden = true; drop.hidden = false;
     });
 
@@ -605,7 +629,7 @@
 
     $('colModes').addEventListener('click', e => {
       const b = e.target.closest('button');
-      if (b) { mode = b.dataset.mode; update(); }
+      if (b) { mode = b.dataset.mode; view.reset(); update(); }
     });
     $('colAspects').addEventListener('click', e => {
       const b = e.target.closest('button');
@@ -717,7 +741,8 @@
       return Math.min(1, MAX_SIDE / L.W, MAX_SIDE / L.H, Math.sqrt(MAX_AREA / (L.W * L.H)));
     }
 
-    function paint(ctx, L, k, useThumb, type) {
+    // useThumb = 用缩略图画（快）；marks = 标出空格子（只在预览里用）
+    function paint(ctx, L, k, useThumb, type, marks = useThumb) {
       const w = Math.max(1, Math.round(L.W * k)), h = Math.max(1, Math.round(L.H * k));
       ctx.canvas.width = w; ctx.canvas.height = h;
       const transparent = ui.transparent.checked && type !== 'image/jpeg';
@@ -736,12 +761,13 @@
       }
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      if (L.cells && useThumb) {
+      if (L.cells && marks) {
         // 预览里把没有图片的空格子标出来（下载的图里不画）
         ctx.save();
         ctx.fillStyle = 'rgba(37,99,235,.08)'; ctx.strokeStyle = 'rgba(37,99,235,.6)';
-        ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5;
-        ctx.font = `${Math.max(12, Math.round(14))}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const u = Math.max(1, Math.max(w, h) / PREVIEW_SIDE); // 高清预览里文字和线条同样大小
+        ctx.setLineDash([6 * u, 4 * u]); ctx.lineWidth = 1.5 * u;
+        ctx.font = `${Math.round(14 * u)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         for (const c of L.cells) {
           if (c.idx < images.length) continue;
           const x = c.x * k, y = c.y * k, w = c.w * k, h = c.h * k;
@@ -776,6 +802,7 @@
       const s = Math.min(maxW / L.W, maxH / L.H, 1);
       stage.style.width = Math.round(L.W * s) + 'px';
       stage.style.height = Math.round(L.H * s) + 'px';
+      view.apply();
     }
     new ResizeObserver(() => { if (container.isConnected) fitStage(); }).observe(body);
 
@@ -814,6 +841,7 @@
       const k = Math.min(1, PREVIEW_SIDE / Math.max(L.W, L.H));
       paint(canvas.getContext('2d'), L, k, true, ui.format.value);
       fitStage();
+      sharp.invalidate();
       if (!drag) renderOverlay(L);
       $('colInfo').textContent = `结果 ${outW} × ${outH} 像素`;
       const freeWarn = mode !== 'free' ? '' :
@@ -835,9 +863,9 @@
     function showTip(text, e) {
       const tip = overlay.querySelector('#colTip');
       if (!tip) return;
-      const r = overlay.getBoundingClientRect();
+      const r = overlay.getBoundingClientRect(), z = view.zoom;
       tip.hidden = false; tip.textContent = text;
-      tip.style.left = (e.clientX - r.left + 12) + 'px'; tip.style.top = (e.clientY - r.top + 12) + 'px';
+      tip.style.left = (e.clientX - r.left + 12) / z + 'px'; tip.style.top = (e.clientY - r.top + 12) / z + 'px';
     }
     function cellSizeText() {
       if (!drag || !lastLayout) return '';
@@ -954,6 +982,7 @@
     });
 
     overlay.addEventListener('wheel', e => {
+      if (e.ctrlKey || e.metaKey) return; // Ctrl+滚轮 = 放大整张
       if (mode !== 'free' || !lastLayout || ui.freeFit.value !== 'cover') return;
       const c = cellAt(toLayout(e));
       if (!c || c.idx >= images.length) return;

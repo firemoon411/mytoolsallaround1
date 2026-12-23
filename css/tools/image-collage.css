@@ -61,15 +61,13 @@
 .collage-item-bar button:disabled { opacity: .3; cursor: default; }
 .collage-item-bar .collage-del:hover { background: #fee2e2; color: #dc2626; }
 
-.collage-preview { overflow: auto; max-height: 70vh; }
-.collage-preview canvas { max-height: 65vh; }
+.collage-preview { max-height: 70vh; }
 
 /* ---------- 自由拼图 ---------- */
 .collage-tool .collage-pattern input { width: 90px; }
 .collage-tool .collage-pattern input.bad { border-color: #dc2626; background: #fef2f2; }
 .collage-tool #colPatternSugg button { padding: 4px 9px; font-size: 13px; }
 .collage-stage { position: relative; flex: none; }
-.collage-stage canvas { width: 100%; height: 100%; max-height: none; }
 .collage-overlay { position: absolute; inset: 0; }
 .collage-overlay.active { cursor: grab; touch-action: none; }
 .collage-overlay.panning { cursor: grabbing; }
@@ -81,14 +79,16 @@
   transition: opacity .15s;
 }
 .collage-divider:hover::after, .collage-divider.dragging::after { opacity: 1; }
-.collage-divider.v { width: 16px; margin-left: -8px; cursor: col-resize; }
-.collage-divider.v::after { left: 6px; width: 4px; top: 0; bottom: 0; }
-.collage-divider.h { height: 16px; margin-top: -8px; cursor: row-resize; }
-.collage-divider.h::after { top: 6px; height: 4px; left: 0; right: 0; }
+/* --z = 放大倍数，除以它让分隔线粗细不随放大变粗 */
+.collage-divider.v { width: calc(16px / var(--z)); margin-left: calc(-8px / var(--z)); cursor: col-resize; }
+.collage-divider.v::after { left: calc(6px / var(--z)); width: calc(4px / var(--z)); top: 0; bottom: 0; }
+.collage-divider.h { height: calc(16px / var(--z)); margin-top: calc(-8px / var(--z)); cursor: row-resize; }
+.collage-divider.h::after { top: calc(6px / var(--z)); height: calc(4px / var(--z)); left: 0; right: 0; }
 .collage-tip {
   position: absolute; z-index: 3; pointer-events: none;
   padding: 3px 8px; border-radius: 6px;
-  background: rgba(17,24,39,.85); color: #fff; font-size: 12px; white-space: nowrap;
+  background: rgba(17,24,39,.85); color: #fff; font-size: 12px; line-height: 1.5; white-space: nowrap;
+  transform: scale(calc(1 / var(--z))); transform-origin: 0 0;
 }
 
 /* ---------- 边框 ---------- */

@@ -4,24 +4,7 @@
 .enh-dn #enhDnVal { min-width: 2em; color: var(--muted); }
 .enh-dn.off { opacity: .45; }
 .enh-note { font-size: 13px; color: #92400e; background: #fef3c7; border-radius: 6px; padding: 6px 10px; margin-bottom: 12px; }
-.enh-view { margin-bottom: 8px; }
-.enh-view-hint { margin-top: 0; }
-
 .enh-body { position: relative; }
-/* 适应窗口：两边铺到同样大小（小图会被拉大），方便对比 */
-.enh-body canvas { display: block; width: 100%; height: auto; max-height: 65vh; object-fit: contain; }
+/* 原图放大后保持平滑，和修复结果对比才公平 */
+.cv-pixelated #enhOrig { image-rendering: auto; }
 .enh-status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
-
-/* 放大对比：两边按结果像素大小显示，可拖动，左右同步 */
-.enh-zoom .enh-body {
-  display: block;
-  height: 65vh;
-  overflow: auto;
-  cursor: grab;
-  padding: 0;
-  touch-action: none;
-}
-.enh-zoom .enh-body.dragging { cursor: grabbing; }
-.enh-zoom .enh-body canvas { max-width: none; max-height: none; box-shadow: none; }
-.enh-zoom #enhOrig { image-rendering: auto; }
-.enh-zoom .enh-status { position: sticky; left: auto; top: 40%; transform: none; margin: -60% auto 0; }

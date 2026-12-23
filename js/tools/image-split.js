@@ -470,7 +470,12 @@
 
     // ---------- 单块预览 ----------
     const viewer = $('splitViewer'), viewCanvas = $('splitViewCanvas');
-    const VIEW_MAX = 2400; // 预览画布最长边，太大的块缩小显示（下载仍是原尺寸）
+    const viewBody = viewCanvas.parentElement;
+    const notNav = e => !e.target.closest('.split-nav');
+    let pieceW = 0; // 当前这一块的宽度（原图像素）
+    const pieceView = CropView.pane({ body: viewBody, content: viewCanvas, pixelW: () => pieceW, canPan: notNav, canDbl: notNav });
+    CropView.bgBar(container.querySelector('.crop-compare'),
+      () => [$('splitViewport'), grid.parentElement, viewBody], '点开任意一小块后，也可以用滚轮或双指放大检查边缘。');
     let viewIdx = -1;
 
     function showPiece(i) {
@@ -478,16 +483,16 @@
       viewIdx = (i + total) % total;
       const r = Math.floor(viewIdx / cols), c = viewIdx % cols;
       const w = xs[c + 1] - xs[c], h = ys[r + 1] - ys[r];
-      const s = Math.min(1, VIEW_MAX / Math.max(w, h));
+      const s = CropView.hiSide(w, h) / Math.max(w, h); // 特别大的块缩小显示（下载仍是原尺寸）
       viewCanvas.width = Math.max(1, Math.round(w * s));
       viewCanvas.height = Math.max(1, Math.round(h * s));
       const ctx = viewCanvas.getContext('2d');
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(img, xs[c], ys[r], w, h, 0, 0, viewCanvas.width, viewCanvas.height);
-      // 太小的块放大显示，方便看清（最长边至少 360px，超出窗口时由 CSS 再缩小）
-      const up = Math.max(1, 360 / Math.max(viewCanvas.width, viewCanvas.height));
-      viewCanvas.style.width = up > 1 ? Math.round(viewCanvas.width * up) + 'px' : '';
-      viewCanvas.style.imageRendering = up > 3 ? 'pixelated' : '';
+      // 太小的块放大显示，方便看清（最长边至少 360px，超出窗口时自动缩小）
+      const up = Math.max(1, 360 / Math.max(w, h));
+      pieceW = w;
+      pieceView.fit(w * up, h * up);
       $('splitViewTitle').textContent = `第 ${viewIdx + 1} / ${total} 张`;
       $('splitViewMeta').textContent = `第 ${r + 1} 行第 ${c + 1} 列 · ${w} × ${h} 像素`;
       const multi = total > 1;
@@ -538,7 +543,7 @@
 
     // 手机上左右滑动切换
     let touchX = null;
-    viewer.addEventListener('touchstart', e => { touchX = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+    viewer.addEventListener('touchstart', e => { touchX = e.touches.length === 1 && pieceView.zoom === 1 ? e.touches[0].clientX : null; }, { passive: true });
     viewer.addEventListener('touchend', e => {
       if (touchX === null) return;
       const dx = e.changedTouches[0].clientX - touchX;
