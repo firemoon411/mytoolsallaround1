@@ -289,9 +289,7 @@
         renderTransform();
         drop.hidden = true; work.hidden = false;
         origView.reset(); resView.reset();
-        if (file.type === 'image/jpeg') formatSel.value = 'image/jpeg';
-        else if (file.type === 'image/webp') formatSel.value = 'image/webp';
-        else formatSel.value = 'image/png';
+        formatSel.value = 'image/png'; // 不管原图是什么格式，默认都存无损 PNG
         resetRect();
       };
       srcImg.onerror = () => alert('图片无法读取，请换一张试试');
