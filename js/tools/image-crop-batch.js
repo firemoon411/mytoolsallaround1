@@ -69,8 +69,8 @@
             <button type="button" class="crop-btn" id="cbtClear">全部清空</button>
             <span class="crop-label">保存格式</span>
             <select id="cbtFormat" class="cbt-select" aria-label="保存格式">
-              <option value="same">和原图相同</option>
               <option value="image/png">PNG（无损）</option>
+              <option value="same">和原图相同</option>
               <option value="image/jpeg">JPG（体积小）</option>
               <option value="image/webp">WebP</option>
             </select>
